@@ -60,8 +60,8 @@ class DrawingParams:
         up_axis: str = "z",                # which STL axis points up: "z" or "y"
         model_rotation_deg: float = 0.0,   # spin about the up axis to choose the "front"
         # Lines
-        line_width_outline: float = 1.2,   # pt — silhouette edges
-        line_width_detail: float = 0.7,    # pt — interior crease edges
+        line_width_outline: float = 1.2,   # pt — outside of the object
+        line_width_detail: float = 0.7,    # pt — every edge inside it
         crease_angle_deg: float = 25.0,    # min angle between faces to draw an edge
         min_line_px: float = 3.0,          # drop visible fragments shorter than this
         hlr_resolution: int = 2400,        # depth-buffer size (long side, px)
@@ -319,12 +319,13 @@ def _max_filter3(d: np.ndarray) -> np.ndarray:
 # Hidden-line removal
 # ─────────────────────────────────────────────────────────────────────────────
 
-def _visible_segments(ax, ay, az, bx, by, bz, zdil, eps, chunk=4_000_000):
+def _visible_segments(ax, ay, az, bx, by, bz, zdil, eps, zone, chunk=4_000_000):
     """Split each edge into ~1px pieces, test each against the depth buffer and
-    return the visible runs as (S,2,2) pixel segments plus their source edge index."""
+    return the visible runs as (S,2,2) pixel segments, their source edge index and
+    whether they lie in `zone` (a boolean image). Runs are split where that changes."""
     H, W = zdil.shape
     n = np.maximum(1, np.ceil(np.hypot(bx - ax, by - ay))).astype(np.int64)
-    out_seg, out_edge = [], []
+    out_seg, out_edge, out_zone = [], [], []
     bounds = np.r_[0, np.cumsum(n)]
     e0 = 0
     while e0 < len(n):
@@ -342,9 +343,10 @@ def _visible_segments(ax, ay, az, bx, by, bz, zdil, eps, chunk=4_000_000):
         ix = np.clip(x.astype(np.int64), 0, W - 1)
         iy = np.clip(y.astype(np.int64), 0, H - 1)
         vis = z <= zdil[iy, ix] + eps
+        inz = zone[iy, ix]
 
         change = np.ones(total, dtype=bool)
-        change[1:] = (eid[1:] != eid[:-1]) | (vis[1:] != vis[:-1])
+        change[1:] = (eid[1:] != eid[:-1]) | (vis[1:] != vis[:-1]) | (inz[1:] != inz[:-1])
         rs = np.flatnonzero(change)
         re = np.r_[rs[1:], total] - 1
         keep = vis[rs]
@@ -357,10 +359,52 @@ def _visible_segments(ax, ay, az, bx, by, bz, zdil, eps, chunk=4_000_000):
             B = np.stack([bx[e], by[e]], axis=1)
             out_seg.append(np.stack([A + t0 * (B - A), A + t1 * (B - A)], axis=1))
             out_edge.append(e)
+            out_zone.append(inz[rs])
         e0 = e1
     if not out_seg:
-        return np.zeros((0, 2, 2)), np.zeros(0, dtype=np.int64)
-    return np.concatenate(out_seg), np.concatenate(out_edge)
+        return np.zeros((0, 2, 2)), np.zeros(0, dtype=np.int64), np.zeros(0, dtype=bool)
+    return np.concatenate(out_seg), np.concatenate(out_edge), np.concatenate(out_zone)
+
+
+def _around_object(zbuf, reach=3):
+    """True on and near the empty space around the object. Space seen through a
+    hole does not count."""
+    from scipy.ndimage import binary_dilation, label
+    empty, _ = label(np.isinf(zbuf))          # the padding makes the outside one piece
+    return binary_dilation(empty == empty[0, 0], iterations=reach)
+
+
+CROWDED = 0.28          # ink coverage above which inner lines get thinner
+CROWDED_MIN_PT = 0.3    # but never thinner than this
+
+
+def _thin_when_crowded(lines, others, width, other_width, to_pt):
+    """Line width for each polyline in `lines`: `width`, or less where lines are
+    packed so closely that they would merge, as in small lettering."""
+    if not lines:
+        return np.zeros(0)
+    from scipy.ndimage import uniform_filter
+
+    def sample(path):       # points every half point along the line
+        p = np.asarray(path) * to_pt
+        d = np.diff(p, axis=0)
+        n = np.maximum(np.ceil(np.hypot(d[:, 0], d[:, 1]) * 2.0), 1).astype(np.int64)
+        i = np.repeat(np.arange(len(n)), n)
+        t = (np.arange(n.sum()) - np.repeat(np.cumsum(n) - n, n) + 0.5) / n[i]
+        return p[i] + t[:, None] * d[i], np.hypot(d[:, 0], d[:, 1])[i] / n[i]
+
+    mine, rest = [sample(c) for c in lines], [sample(c) for c in others]
+    pts = np.concatenate([q for q, _ in mine + rest])
+    ink = np.concatenate([l * width for _, l in mine] + [l * other_width for _, l in rest])
+    lo = pts.min(axis=0)
+    ij = (pts - lo).astype(np.int64)
+    w, h = ij.max(axis=0) + 1
+    cover = np.bincount(ij[:, 1] * w + ij[:, 0], ink, w * h).reshape(h, w)      # per square point
+    cover = uniform_filter(cover, size=7, mode="constant")
+    at = cover[ij[:, 1], ij[:, 0]]
+    ends = np.cumsum([len(q) for q, _ in mine])
+    mean = np.add.reduceat(at[:ends[-1]], np.r_[0, ends[:-1]]) / np.diff(np.r_[0, ends])
+    return np.maximum(width * np.minimum(1.0, CROWDED / np.maximum(mean, 1e-9)), min(width, CROWDED_MIN_PT))
 
 
 def _node_keys(pts: np.ndarray) -> np.ndarray:
@@ -592,6 +636,16 @@ def _smooth_surface(prep: PreparedMesh, crease_deg: float) -> SmoothSurface:
         ok &= np.einsum("ij,ij->i", better, summed) > math.cos(math.radians(crease_deg))
         summed[ok] = better[ok]
     corner_normals = summed[group].reshape(nf, 3, 3)
+
+    # A flat much larger than the fillets around it is only tilted by a hair at
+    # its corners. Make it exactly flat, so it is not shaded as a gentle curve.
+    # The size test keeps the facets of a very fine mesh out of this.
+    size = np.repeat(patch_area[patch], 3)
+    smallest = np.full(ngroups, np.inf)
+    np.minimum.at(smallest, group, size)
+    is_flat = (np.einsum("ijk,ik->ij", corner_normals, N) > math.cos(math.radians(0.25))).all(axis=1)
+    is_flat &= (size > 20.0 * smallest[group]).reshape(nf, 3).any(axis=1)
+    corner_normals[is_flat] = N[is_flat, None]
 
     # At the tip of a cone the blend points along the axis, unlike any face
     # there. Take such corners from the other two corners of their own face.
@@ -899,6 +953,7 @@ class ViewResult:
     name: str
     outline: list                 # polylines in view units
     detail: list
+    detail_widths: np.ndarray     # pt, one per detail polyline
     hatch: list                   # polylines, or an (S,2,2) array of segments
     dots: np.ndarray              # (M,2)
     extents: tuple                # xmin, xmax, ymin, ymax
@@ -943,13 +998,18 @@ def compute_view(prep: PreparedMesh, name: str, az: float, el: float,
     n_outline = int(sil.sum()) + len(prep.odd_edges)
 
     a, b = edges[:, 0], edges[:, 1]
-    segs, src = _visible_segments(px[a], py[a], depth[a], px[b], py[b], depth[b], zdil, eps)
-    is_outline = src < n_outline
+    # Only the outside of the object gets the heavy line. Edges inside it, even
+    # where one part hides another, are drawn as detail.
+    segs, src, outside = _visible_segments(px[a], py[a], depth[a], px[b], py[b], depth[b], zdil, eps,
+                                           _around_object(zbuf))
+    is_outline = (src < n_outline) & outside
     min_len = float(params.min_line_px)
     to_units = lambda p: (p - pad) / s + np.array([xmin, ymin])
     so, sd = segs[is_outline], segs[~is_outline]
     outline = [to_units(c) for c in _chain(so, min_len, _node_keys(sd))]
     detail = [to_units(c) for c in _chain(sd, min_len, _node_keys(so))]
+    detail_widths = _thin_when_crowded(detail, outline, float(params.line_width_detail),
+                                       float(params.line_width_outline), 72.0 * inches_per_unit)
 
     hatch, dots = np.zeros((0, 2, 2)), np.zeros((0, 2))
     if want_shade:
@@ -969,7 +1029,7 @@ def compute_view(prep: PreparedMesh, name: str, az: float, el: float,
         fields = _contour_fields(prep, sx, sy, depth, facing, basis, params, origin, cs, cw, ch, pt)
         hatch = [p / cs + np.array(origin) for p in _contour_lines(*fields, pt)]
 
-    return ViewResult(name, outline, detail, hatch, dots, (xmin, xmax, ymin, ymax),
+    return ViewResult(name, outline, detail, detail_widths, hatch, dots, (xmin, xmax, ymin, ymax),
                       stats={"buffer": (W, H), "candidate_edges": int(len(edges)),
                              "outline_paths": len(outline), "detail_paths": len(detail)})
 
@@ -1001,7 +1061,7 @@ def _draw_view(ax, view: ViewResult, cx, cy, scale, params, label=None):
         ax.scatter(d[:, 0], d[:, 1], s=0.5, c="black", linewidths=0, zorder=1)
     if view.detail:
         ax.add_collection(LineCollection([tf(c) for c in view.detail],
-                                         linewidths=float(params.line_width_detail), zorder=2, **kw))
+                                         linewidths=view.detail_widths, zorder=2, **kw))
     if view.outline:
         ax.add_collection(LineCollection([tf(c) for c in view.outline],
                                          linewidths=float(params.line_width_outline), zorder=3, **kw))
@@ -1064,21 +1124,33 @@ def _render_sheets_pdf(views, scale, params, per_sheet):
     return buf.getvalue()
 
 
+PREVIEW_CELL, PREVIEW_DPI = 5.0, 150    # inches per view, and pixels per inch
+
+
+def _preview_scale(extents_list):
+    return _shared_scale(extents_list, PREVIEW_CELL - 0.3, PREVIEW_CELL - 0.3)
+
+
 def _render_contact_png(views, params):
-    """All views on one preview image, shared scale."""
-    cols = 4
-    rows = math.ceil(len(views) / cols)
-    cw, ch = 3.4, 3.4
-    scale = _shared_scale([v.extents for v in views], cw - 0.3, ch - LABEL_SPACE - 0.3)
-    fig, ax = _new_page(cols * cw, rows * ch, 160)
-    for i, v in enumerate(views):
-        r_, c_ = divmod(i, cols)
-        cx = (c_ + 0.5) * cw
-        cy = rows * ch - (r_ + 0.5) * ch + LABEL_SPACE / 2.0
-        _draw_view(ax, v, cx, cy, scale, params, f"FIG. {i + 1}" if params.show_figure_label else None)
-        ax.text(cx, cy - v.size[1] * scale / 2.0 - 0.34, v.name, ha="center", va="top",
-                fontsize=8, color="#666666")
-    return _save(fig, "png", 160)
+    """All views on one preview image, shared scale. Drawn near the size of the PDF
+    sheets, so that line weights look the same against the part as they will there."""
+    cols, cw, gap = 4, PREVIEW_CELL, 0.3
+    label = LABEL_SPACE + 0.3
+    scale = _preview_scale([v.extents for v in views])
+    rows = [views[i:i + cols] for i in range(0, len(views), cols)]
+    heights = [max(v.size[1] for v in row) * scale + label + 2 * gap for row in rows]
+    fig, ax = _new_page(cols * cw, sum(heights), PREVIEW_DPI)
+    top, k = sum(heights), 0
+    for row, h in zip(rows, heights):
+        cy = top - gap - (h - label - 2 * gap) / 2.0
+        for c_, v in enumerate(row):
+            k += 1
+            cx = (c_ + 0.5) * cw
+            _draw_view(ax, v, cx, cy, scale, params, f"FIG. {k}" if params.show_figure_label else None)
+            ax.text(cx, cy - v.size[1] * scale / 2.0 - 0.36, v.name, ha="center", va="top",
+                    fontsize=10, color="#666666")
+        top -= h
+    return _save(fig, "png", PREVIEW_DPI)
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -1129,7 +1201,7 @@ def generate(stl_bytes: bytes, params: DrawingParams, prep: PreparedMesh | None 
                 z.writestr(f"FIG_{i}_{n.replace(' ', '_')}.svg", _render_single(v, scale, p, "svg", label))
         return zbuf.getvalue(), MIMETYPES["zip"], "patent_drawings_svg.zip"
 
-    scale = _shared_scale(extents, 3.1, 3.4 - LABEL_SPACE - 0.3)
+    scale = _preview_scale(extents)
     views = [compute_view(prep, n, az, el, p, scale) for n, az, el in angles]
     return _render_contact_png(views, p), MIMETYPES["png"], "patent_drawings_preview.png"
 
