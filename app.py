@@ -35,7 +35,7 @@ CHOICE_FIELDS = {
     "output_format": {"png", "svg", "pdf"},
     "projection": {"orthographic", "perspective", "isometric"},
     "up_axis": {"z", "y"},
-    "shading": {"none", "hatch", "stipple"},
+    "shading": {"none", "contour", "hatch", "stipple"},
     "fit": {"sphere", "tight"},
 }
 LIMITS = {
