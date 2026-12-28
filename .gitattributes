@@ -1,0 +1,3 @@
+# Windows needs CRLF in batch files; Mac and Linux need LF in shell scripts.
+*.bat text eol=crlf
+*.sh text eol=lf
