@@ -34,6 +34,7 @@ VISIBLE_MM = 1.0        # an error at least this long on the sheet can be seen b
 STEP_MM = 0.12          # distance between rays on the sheet
 MAX_RAYS_ACROSS = 1400
 ANGLE_MARGIN = 3.0      # degrees either side of the edge angle that count as borderline
+SLIVER_MM = 0.05        # a change of angle has to outlast this distance on either side
 HAIR = 1e-5             # depth steps below this share of the part's size are rounding
 
 
@@ -203,7 +204,8 @@ def check_view(ref: Reference, name, azimuth, elevation, lines, inches_per_unit,
                             np.column_stack([index[:-1].ravel(), index[1:].ravel()])])
     pairs = pairs[T[pairs[:, 0]] != T[pairs[:, 1]]]
     must_pt, may_pt = _classify(cam, grid[pairs[:, 0]], T[pairs[:, 0]], Z[pairs[:, 0]],
-                                grid[pairs[:, 1]], T[pairs[:, 1]], Z[pairs[:, 1]], edge_deg, min_step)
+                                grid[pairs[:, 1]], T[pairs[:, 1]], Z[pairs[:, 1]], edge_deg, min_step,
+                                SLIVER_MM / mm)
 
     drawn, direction, length = sample_lines([np.asarray(l) / ref.size for l in lines], h / 2.0)
 
@@ -245,7 +247,7 @@ def check_view(ref: Reference, name, azimuth, elevation, lines, inches_per_unit,
         points={"must": must_pt * mm, "missing": lost * mm, "false": bad * mm})
 
 
-def _classify(cam, a, ta, za, b, tb, zb, edge_deg, min_step):
+def _classify(cam, a, ta, za, b, tb, zb, edge_deg, min_step, sliver):
     # Only pairs that could hold a line are worth a closer look.
     angle, step, empty = cam.compare(a, ta, za, b, tb, zb)
     look = empty | (angle > edge_deg - 2 * ANGLE_MARGIN) | (step > HAIR)
@@ -253,6 +255,13 @@ def _classify(cam, a, ta, za, b, tb, zb, edge_deg, min_step):
     if len(a) == 0:
         return np.zeros((0, 2)), np.zeros((0, 2))
     where, angle, step, empty = cam.locate(a, ta, za, b, tb, zb)
-    must = empty | (step > min_step) | (angle > edge_deg + ANGLE_MARGIN)
+    sharp = angle > edge_deg + ANGLE_MARGIN
+    # A stray triangle too thin to see can point anywhere. If the surface is the same
+    # on both sides of it, no line is needed, though one does no harm either.
+    along = (b - a) / np.linalg.norm(b - a, axis=1)[:, None]
+    p, q = where[sharp] - sliver * along[sharp], where[sharp] + sliver * along[sharp]
+    across, _, gap = cam.compare(p, *cam.cast(p), q, *cam.cast(q))
+    sharp[sharp] = gap | (across > edge_deg / 2.0)
+    must = empty | (step > min_step) | sharp
     may = ~must & ((step > HAIR) | (angle > edge_deg - ANGLE_MARGIN))
     return where[must], where[may]

@@ -19,7 +19,8 @@ and they never enter `baseline.json`.
 two neighbouring rays land on surfaces that do not join smoothly. This shares no code
 with `patent_drawing.py`, so one method catches the mistakes of the other. A line may
 be 0.27 mm out of place, about its own width. An error counts once it is 1 mm long on
-the printed sheet. A part passes when none of its seven views has one.
+the printed sheet. A misplaced triangle under 0.1 mm wide on the sheet, with the same
+surface on both sides, needs no line. A part passes when none of its seven views has one.
 
 **Sheets** (`sheet_rules.py`). The finished PDF is rendered and measured against
 [37 CFR 1.84](https://www.ecfr.gov/current/title-37/chapter-I/subchapter-A/part-1/subpart-B/subject-group-ECFRc7605aa2d3f3782/section-1.84),
@@ -36,9 +37,9 @@ Three of the sheet checks turn wording into numbers, because the rules give none
 ## What is not checked
 
 - Whether the shading looks right, or whether a person would leave some lines out.
-- Whether lines drawn between separate parts that sit level with each other are wanted.
-  They are counted as false, because nothing changes at the surface. In a true assembly
-  an illustrator may want them.
+- Whether you want lines between separate parts that sit level with each other. The
+  drawings leave them out, because nothing changes at the surface. In a true assembly an
+  illustrator may add them.
 - Legal choices, such as what to show in broken lines.
 
 ## When a drawing changes

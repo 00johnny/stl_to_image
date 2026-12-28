@@ -112,7 +112,9 @@ STANDARD_VIEWS = [
 # USPTO sheet (37 CFR 1.84): US letter, margins top 1", left 1", right 5/8", bottom 3/8"
 SHEET_W, SHEET_H = 8.5, 11.0
 MARGIN_L, MARGIN_R, MARGIN_T, MARGIN_B = 1.0, 0.625, 1.0, 0.375
-LABEL_SPACE = 0.38  # inches reserved under each view for "FIG. n"
+LABEL_SPACE = 0.40  # inches reserved under each view for "FIG. n"
+NUMBER_SPACE = 0.35 # inches reserved at the top of each sheet for its number, "1/4"
+LABEL_PT, NUMBER_PT = 13, 14    # digits must be at least 1/8 inch high: 37 CFR 1.84(p)(3)
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -144,6 +146,7 @@ def prepare_mesh(stl_bytes: bytes, params: DrawingParams) -> PreparedMesh:
         raise ValueError("The STL file contains invalid coordinates. It may be damaged.")
     mesh.merge_vertices()
     mesh.update_faces(mesh.nondegenerate_faces())
+    mesh.update_faces(mesh.unique_faces())     # some exports store every surface twice
     mesh.remove_unreferenced_vertices()
     if len(mesh.faces) == 0:
         raise ValueError("The STL file contains no usable triangles.")
@@ -323,11 +326,12 @@ STUB_PX = 5             # px; a visible piece this short of a mostly hidden edge
 DEPTH_TOLERANCE = 2e-4  # of the depth range; how far behind a surface still counts as on it
 
 
-def _visible_segments(ax, ay, az, bx, by, bz, zbuf, zdil, eps, zone, slopes, chunk=4_000_000):
+def _visible_segments(ax, ay, az, bx, by, bz, zbuf, zdil, eps, zone, slopes, smooth, chunk=4_000_000):
     """Split each edge into ~1px pieces, test each against the depth buffer and
     return the visible runs as (S,2,2) pixel segments, their source edge index and
     whether they lie in `zone` (a boolean image). `slopes` (E,2,2) is the depth
-    gradient of the two faces beside each edge, NaN where there is none to use. Runs are split where that changes."""
+    gradient of the two faces beside each edge, NaN where there is none to use.
+    `smooth(x, y, nx, ny)` tells where the picture shows no change across a line. Runs are split where that changes."""
     H, W = zdil.shape
     n = np.maximum(1, np.ceil(np.hypot(bx - ax, by - ay))).astype(np.int64)
     out_seg, out_edge, out_zone = [], [], []
@@ -356,6 +360,10 @@ def _visible_segments(ax, ay, az, bx, by, bz, zbuf, zdil, eps, zone, slopes, chu
         for f in (0, 1):
             here = z[rest] + g[:, f, 0] * dx + g[:, f, 1] * dy
             vis[rest] |= np.abs(seen - here) <= eps
+        shown = np.flatnonzero(vis)
+        ex, ey = (bx - ax)[eid[shown]], (by - ay)[eid[shown]]
+        long = np.maximum(np.hypot(ex, ey), 1e-9)
+        vis[shown] &= ~smooth(x[shown], y[shown], -ey / long, ex / long)
         inz = zone[iy, ix]
 
         # The depth test is a pixel or two generous, so a hidden edge shows for a
@@ -399,6 +407,38 @@ def _visible_segments(ax, ay, az, bx, by, bz, zbuf, zdil, eps, zone, slopes, chu
     if not out_seg:
         return np.zeros((0, 2, 2)), np.zeros(0, dtype=np.int64), np.zeros(0, dtype=bool)
     return np.concatenate(out_seg), np.concatenate(out_edge), np.concatenate(out_zone)
+
+
+def _smooth_test(zbuf, ids, normals, slope, eps, max_angle_deg):
+    """Returns a test for places where a line would run across an unbroken surface:
+    where separate bodies sit level with each other, a mesh is torn or stitched badly,
+    or a sliver of a triangle points the wrong way. The surface has to carry on
+    smoothly through every pixel from one side of the line to the other."""
+    H, W = ids.shape
+    cos = math.cos(math.radians(max_angle_deg))
+
+    def joined(a, b):
+        fa, fb = ids[a], ids[b]
+        dx, dy = b[1] - a[1], b[0] - a[0]
+        g = (slope[fa] + slope[fb]) / 2.0       # exact on a flat face, close on a curved one
+        step = zbuf[b] - zbuf[a] - g[:, 0] * dx - g[:, 1] * dy
+        turn = np.einsum("ij,ij->i", normals[fa], normals[fb])
+        return (fa >= 0) & (fb >= 0) & (np.abs(step) <= eps) & (np.abs(turn) >= cos)
+
+    def test(x, y, nx, ny):
+        out = np.ones(len(x), dtype=bool)
+        left = np.arange(len(x))
+        at = lambda i, d: (np.clip((y[i] + d * ny[i]).astype(np.int64), 0, H - 1),
+                           np.clip((x[i] + d * nx[i]).astype(np.int64), 0, W - 1))
+        reach = (-2.0, -1.0, -0.5, 0.0, 0.5, 1.0, 2.0)
+        with np.errstate(invalid="ignore"):
+            for d0, d1 in [(-2.0, 2.0)] + list(zip(reach[:-1], reach[1:])):
+                ok = joined(at(left, d0), at(left, d1))
+                out[left[~ok]] = False
+                left = left[ok]
+        return out
+
+    return test
 
 
 def _around_object(zbuf, reach=3):
@@ -1020,7 +1060,7 @@ def compute_view(prep: PreparedMesh, name: str, az: float, el: float,
     px, py = (sx - xmin) * s + pad, (sy - ymin) * s + pad
 
     want_shade = params.shading in ("hatch", "stipple")
-    zbuf, ids = rasterize(px, py, depth, prep.faces, W, H, want_ids=want_shade)
+    zbuf, ids = rasterize(px, py, depth, prep.faces, W, H, want_ids=True)
     zdil = _max_filter3(zbuf)
     eps = DEPTH_TOLERANCE * float(depth.max() - depth.min() + 1e-30)
 
@@ -1047,7 +1087,9 @@ def compute_view(prep: PreparedMesh, name: str, az: float, el: float,
     # Only the outside of the object gets the heavy line. Edges inside it, even
     # where one part hides another, are drawn as detail.
     segs, src, outside = _visible_segments(px[a], py[a], depth[a], px[b], py[b], depth[b], zbuf, zdil, eps,
-                                           _around_object(zbuf), slopes)
+                                           _around_object(zbuf), slopes,
+                                           _smooth_test(zbuf, ids, prep.face_normals, slope, eps,
+                                                        float(params.crease_angle_deg) / 2.0))
     is_outline = (src < n_outline) & outside
     min_len = float(params.min_line_px)
     to_units = lambda p: (p - pad) / s + np.array([xmin, ymin])
@@ -1113,7 +1155,7 @@ def _draw_view(ax, view: ViewResult, cx, cy, scale, params, label=None):
                                          linewidths=float(params.line_width_outline), zorder=3, **kw))
     if label:
         ax.text(cx, cy - view.size[1] * scale / 2.0 - 0.12, label, ha="center", va="top",
-                fontsize=12, fontfamily="serif", color="black")
+                fontsize=LABEL_PT, fontfamily="serif", color="black")
 
 
 def _save(fig, fmt, dpi):
@@ -1155,13 +1197,16 @@ def _shared_scale(extents_list, cell_w, cell_h):
 def _render_sheets_pdf(views, scale, params, per_sheet):
     buf = io.BytesIO()
     uw = SHEET_W - MARGIN_L - MARGIN_R
-    uh = SHEET_H - MARGIN_T - MARGIN_B
+    uh = SHEET_H - MARGIN_T - MARGIN_B - NUMBER_SPACE
+    sheets = math.ceil(len(views) / per_sheet)
     cell_h = uh / per_sheet
     with PdfPages(buf) as pdf:
         for i in range(0, len(views), per_sheet):
             fig, ax = _new_page(SHEET_W, SHEET_H, 72)
+            ax.text(MARGIN_L + uw / 2.0, SHEET_H - MARGIN_T - 0.02, f"{i // per_sheet + 1}/{sheets}", ha="center",
+                    va="top", fontsize=NUMBER_PT, fontfamily="serif", color="black")
             for j, v in enumerate(views[i:i + per_sheet]):
-                top = SHEET_H - MARGIN_T - j * cell_h
+                top = SHEET_H - MARGIN_T - NUMBER_SPACE - j * cell_h
                 cy = top - (cell_h - LABEL_SPACE) / 2.0
                 _draw_view(ax, v, MARGIN_L + uw / 2.0, cy, scale, params,
                            f"FIG. {i + j + 1}" if params.show_figure_label else None)
@@ -1231,7 +1276,7 @@ def generate(stl_bytes: bytes, params: DrawingParams, prep: PreparedMesh | None 
     if fmt == "pdf":
         per_sheet = 1 if int(p.views_per_sheet) == 1 else 2
         uw = SHEET_W - MARGIN_L - MARGIN_R
-        uh = (SHEET_H - MARGIN_T - MARGIN_B) / per_sheet - LABEL_SPACE
+        uh = (SHEET_H - MARGIN_T - MARGIN_B - NUMBER_SPACE) / per_sheet - LABEL_SPACE
         scale = _shared_scale(extents, uw, uh)
         views = [compute_view(prep, n, az, el, p, scale) for n, az, el in angles]
         return _render_sheets_pdf(views, scale, p, per_sheet), MIMETYPES["pdf"], "patent_drawings.pdf"

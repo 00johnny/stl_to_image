@@ -93,6 +93,35 @@ def test_edge_beside_a_steep_surface_counts():
     assert not verdict(stl, draw(stl)).false
 
 
+def ridge(x, turn_deg):
+    """A cube whose top is split by a strip 0.004 wide that is tilted by turn_deg."""
+    m = trimesh.creation.box((20, 20, 20))
+    top = m.triangles_center[:, 2] > 9.99
+    w, d = 0.002, 0.002 * np.tan(np.radians(turn_deg))
+    q = lambda a, za, b, zb: [[(a, -10, za), (b, -10, zb), (b, 10, zb)], [(a, -10, za), (b, 10, zb), (a, 10, za)]]
+    tri = np.concatenate([m.triangles[~top], q(-10, 10, x - w, 10), q(x - w, 10, x + w, 10 + d), q(x + w, 10 + d, 10, 10 + d)])
+    return trimesh.Trimesh(**trimesh.triangles.to_kwargs(tri)).export(file_type="stl")
+
+
+def test_sliver_in_a_smooth_face_needs_no_line():
+    """Neither method may see an edge in a stray triangle a few microns wide."""
+    stl = ridge(3.1, 60)
+    lines = draw(stl, 0, 90)
+    assert verdict(stl, lines, 0, 90).ok
+    assert not any((np.abs(l[:, 0] - 3.1) < 0.1).all() for l in lines)
+
+
+def test_level_bodies_show_no_seam():
+    stl = PART["Flush assembly"].load()
+    assert verdict(stl, draw(stl, 0, 0), 0, 0).ok
+
+
+def test_doubled_surfaces_draw_like_single_ones(bracket):
+    m = trimesh.load(io.BytesIO(bracket[0]), file_type="stl")
+    twice = trimesh.util.concatenate([m, m]).export(file_type="stl")
+    assert verdict(twice, draw(twice)).ok
+
+
 def test_both_methods_look_from_the_same_side():
     """An L-shape has no symmetry to hide a mirrored or upside-down view."""
     stl = trimesh.util.concatenate([trimesh.creation.box((30, 20, 6)),
@@ -118,8 +147,8 @@ def broken(views, scale=0.05, **kw):
     return {r.key for r in sheet_rules.check_pdf(pd._render_sheets_pdf(v, scale, params, params.views_per_sheet)) if not r.ok}
 
 
-def test_good_sheets_break_only_known_rules(nut_views):
-    assert broken(nut_views) <= {"sheet_numbers", "text_height"}
+def test_good_sheets_break_no_rule(nut_views):
+    assert broken(nut_views) == set()
 
 
 def test_missing_labels_are_found(nut_views):

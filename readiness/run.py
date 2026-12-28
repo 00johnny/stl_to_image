@@ -54,7 +54,7 @@ def check_part(part, engine_path=ENGINE, picture_dir=None, shaded=True):
         angles = pd._standard_angles(params)
         extents = [pd.view_extents(prep, az, el, params) for _, az, el in angles]
         w = pd.SHEET_W - pd.MARGIN_L - pd.MARGIN_R
-        h = (pd.SHEET_H - pd.MARGIN_T - pd.MARGIN_B) / params.views_per_sheet - pd.LABEL_SPACE
+        h = (pd.SHEET_H - pd.MARGIN_T - pd.MARGIN_B - getattr(pd, "NUMBER_SPACE", 0.0)) / params.views_per_sheet - pd.LABEL_SPACE
         scale = pd._shared_scale(extents, w, h)
         views = [pd.compute_view(prep, n, az, el, params, scale) for n, az, el in angles]
         out["seconds_to_draw"] = round(time.time() - t0, 1)
