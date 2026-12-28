@@ -142,6 +142,12 @@ def generate_route():
     return resp
 
 
+@app.errorhandler(413)
+def too_large(_e):
+    limit_mb = app.config["MAX_CONTENT_LENGTH"] // (1024 * 1024)
+    return jsonify({"error": f"The file is too large. The limit is {limit_mb} MB."}), 413
+
+
 @app.route("/api/health")
 def health():
     return jsonify({"status": "ok"})

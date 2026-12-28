@@ -4,6 +4,8 @@ Turns an STL file into clean black-and-white line drawings for a patent filing.
 No AI: the lines are computed from the geometry, so every view is exact and
 repeatable.
 
+![The web page showing the seven standard views of a test bracket](docs/screenshot.png)
+
 ## What it does
 
 - **Hidden-line removal** — only edges you could actually see are drawn.

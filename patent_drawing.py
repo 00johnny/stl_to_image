@@ -132,9 +132,14 @@ class PreparedMesh:
 
 
 def prepare_mesh(stl_bytes: bytes, params: DrawingParams) -> PreparedMesh:
-    mesh = trimesh.load(io.BytesIO(stl_bytes), file_type="stl", force="mesh")
-    if not isinstance(mesh, trimesh.Trimesh):
-        mesh = trimesh.util.concatenate(list(mesh.geometry.values()))
+    try:
+        mesh = trimesh.load(io.BytesIO(stl_bytes), file_type="stl", force="mesh")
+        if not isinstance(mesh, trimesh.Trimesh):
+            mesh = trimesh.util.concatenate(list(mesh.geometry.values()))
+    except Exception as e:
+        raise ValueError("The file could not be read as an STL. It may be damaged or incomplete.") from e
+    if not np.isfinite(mesh.vertices).all():
+        raise ValueError("The STL file contains invalid coordinates. It may be damaged.")
     mesh.merge_vertices()
     mesh.update_faces(mesh.nondegenerate_faces())
     mesh.remove_unreferenced_vertices()
@@ -651,7 +656,8 @@ def _render_sheets_pdf(views, scale, params, per_sheet):
             for j, v in enumerate(views[i:i + per_sheet]):
                 top = SHEET_H - MARGIN_T - j * cell_h
                 cy = top - (cell_h - LABEL_SPACE) / 2.0
-                _draw_view(ax, v, MARGIN_L + uw / 2.0, cy, scale, params, f"FIG. {i + j + 1}")
+                _draw_view(ax, v, MARGIN_L + uw / 2.0, cy, scale, params,
+                           f"FIG. {i + j + 1}" if params.show_figure_label else None)
             pdf.savefig(fig, facecolor="white")
             plt.close(fig)
     return buf.getvalue()
@@ -668,7 +674,7 @@ def _render_contact_png(views, params):
         r_, c_ = divmod(i, cols)
         cx = (c_ + 0.5) * cw
         cy = rows * ch - (r_ + 0.5) * ch + LABEL_SPACE / 2.0
-        _draw_view(ax, v, cx, cy, scale, params, f"FIG. {i + 1}")
+        _draw_view(ax, v, cx, cy, scale, params, f"FIG. {i + 1}" if params.show_figure_label else None)
         ax.text(cx, cy - v.size[1] * scale / 2.0 - 0.34, v.name, ha="center", va="top",
                 fontsize=8, color="#666666")
     return _save(fig, "png", 160)
