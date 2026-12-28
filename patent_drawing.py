@@ -504,17 +504,22 @@ def _stipple_dots(dark, mask, cell_px):
 # Contour shading (optional)
 #
 # Lines run along the surface: down the length of a cylinder, around a dome.
-# Each line follows a path of equal tone, so it never breaks up part-way, and
-# the gap to the next line shrinks steadily as the surface turns from the light.
+# The gap to the next line shrinks steadily as the surface turns towards its outline.
 # Tone comes from normals blended across smooth joins but never across creases.
 # ─────────────────────────────────────────────────────────────────────────────
 
-CONTOUR_BLANK = 0.30        # surfaces lit better than this stay white
-CONTOUR_FADE = 0.05         # a line already under way may run this far past that
-CONTOUR_FULL = 1.35         # darkness (1 - n.light) that gets the closest spacing
-CONTOUR_MIN_SPACING = 0.36  # closest spacing as a fraction of hatch_spacing
-CONTOUR_EDGE_GAP_PT = 1.3   # shading stops this far short of outlines and creases
-CONTOUR_PX_PER_PT = 4.0     # sampling resolution on the page
+# Tuned against 321 line drawings sampled from 2018-2020 US design patents. There,
+# rounded bodies are shaded near both outlines (a little more on the shadow side)
+# with the middle left white, and the gaps within a group of lines are mostly
+# 2 to 5.5 pt. Darkness below is 0 for a surface facing the viewer.
+CONTOUR_LIGHT_BIAS = 0.28            # how far the light shifts shading to the shadow side
+CONTOUR_CURVED = (0.34, 0.95)        # curved surfaces: darkness where shading starts / is closest
+CONTOUR_FLAT = (0.45, 1.35)          # flat faces: the same, for 1 - n.light
+CONTOUR_CURVED_GAP = (1.6, 0.6)      # widest / closest gap, as a multiple of hatch_spacing
+CONTOUR_FLAT_GAP = (1.0, 0.6)
+CONTOUR_FADE = 0.07                  # a line already under way may run this far into the white
+CONTOUR_EDGE_GAP_PT = 1.3            # shading stops this far short of outlines and creases
+CONTOUR_PX_PER_PT = 4.0              # sampling resolution on the page
 
 
 @dataclass
@@ -581,12 +586,19 @@ def _smooth_surface(prep: PreparedMesh, crease_deg: float) -> SmoothSurface:
     if use.any():
         guess = (n_all[pc[use], None] * patch_n[pc[use]] - inner[pc[use]]) / n_rim[pc[use], None]
         better = np.stack([np.bincount(gc[use], guess[:, k], ngroups) for k in range(3)], axis=1)
-        size = np.linalg.norm(better, axis=1)
-        ok = size > 1e-9
-        better[ok] /= size[ok, None]
+        length = np.linalg.norm(better, axis=1)
+        ok = length > 1e-9
+        better[ok] /= length[ok, None]
         ok &= np.einsum("ij,ij->i", better, summed) > math.cos(math.radians(crease_deg))
         summed[ok] = better[ok]
-    corner_normals = summed[group].reshape(nf, 3, 3).astype(np.float32)
+    corner_normals = summed[group].reshape(nf, 3, 3)
+
+    # At the tip of a cone the blend points along the axis, unlike any face
+    # there. Take such corners from the other two corners of their own face.
+    tip = np.einsum("ijk,ik->ij", corner_normals, N) < math.cos(math.radians(crease_deg))
+    fi, ci = np.nonzero(tip & (tip.sum(axis=1) == 1)[:, None])
+    corner_normals[fi, ci] = (corner_normals[fi, (ci + 1) % 3] + corner_normals[fi, (ci + 2) % 3]) / 2.0
+    corner_normals = corner_normals.astype(np.float32)
 
     # Flat faces have no contour to follow. Walls and slopes get lines that run
     # up and down them; level faces get lines parallel to their longest edge, or
@@ -645,7 +657,6 @@ def _contour_fields(prep, sx, sy, depth, facing, basis, params, origin, s, W, H,
     ncorner = (surf.corner_normals[used] @ cam) * sign[:, None, None]
     la, le = math.radians(params.light_azimuth), math.radians(params.light_elevation)
     light = np.array([math.cos(le) * math.cos(la), math.cos(le) * math.sin(la), math.sin(le)])
-    dark = 1.0 - ncorner @ light
     toward = -1.0 / depth if params.projection == "perspective" else depth
     zcorner = toward[F] * s
 
@@ -669,20 +680,22 @@ def _contour_fields(prep, sx, sy, depth, facing, basis, params, origin, s, W, H,
         out[mask] = np.clip(val, q.min(axis=1)[inv], q.max(axis=1)[inv])
         return out
 
-    tone = image(dark, 0.0)
+    grads = [gradient(ncorner[:, :, k]) for k in range(3)]
+    flat = np.sqrt(sum(gx * gx + gy * gy for gx, gy in grads)) * pt < 3e-4   # radius over ~45 in
+    # Curved surfaces darken towards the outline, flat ones by the light alone.
+    # Both are rescaled so that shading starts at 0 and is closest at 1.
+    rim = 1.0 - ncorner[:, :, 2] - CONTOUR_LIGHT_BIAS * (ncorner[:, :, :2] @ light[:2])
+    lit = 1.0 - ncorner @ light
+    dark = np.where(flat[:, None], (lit - CONTOUR_FLAT[0]) / (CONTOUR_FLAT[1] - CONTOUR_FLAT[0]),
+                    (rim - CONTOUR_CURVED[0]) / (CONTOUR_CURVED[1] - CONTOUR_CURVED[0]))
+    tone = image(dark, -1.0)
     zc = image(zcorner, 0.0)
 
-    # Direction. Tone changes fastest across a contour line, so lines run at
-    # right angles to its gradient. A little of the full normal gradient keeps
-    # this stable along ridges where the tone itself is level.
-    gx, gy = gradient(dark)
-    Jxx, Jxy, Jyy = gx * gx, gx * gy, gy * gy
-    bend = np.zeros(len(used))
-    for k in range(3):
-        gx, gy = gradient(ncorner[:, :, k])
-        Jxx, Jxy, Jyy = Jxx + 0.05 * gx * gx, Jxy + 0.05 * gx * gy, Jyy + 0.05 * gy * gy
-        bend += gx * gx + gy * gy
-    flat = np.sqrt(bend) * pt < 3e-4          # radius above ~45 inches on the page
+    # Direction: the way the surface normal changes least, which is along a
+    # cylinder, around a ring, and parallel to the outline of a sphere.
+    Jxx = sum(gx * gx for gx, _ in grads)
+    Jxy = sum(gx * gy for gx, gy in grads)
+    Jyy = sum(gy * gy for _, gy in grads)
     norm = np.where(flat, 1.0, Jxx + Jyy)     # equal say per pixel, however steep
 
     def spread(per_face):
@@ -696,7 +709,7 @@ def _contour_fields(prep, sx, sy, depth, facing, basis, params, origin, s, W, H,
     flat_px[mask] = flat[inv]
     Jxx, Jxy, Jyy = spread(Jxx), spread(Jxy), spread(Jyy)
     curved = np.where(flat_px, -1, region)
-    _smooth_within([Jxx, Jxy, Jyy, tone], curved, zc, 2.0 * pt)
+    _smooth_within([Jxx, Jxy, Jyy, tone], curved, zc, 8.0 * pt)   # rounds off visible facets
     theta = 0.5 * np.arctan2(2.0 * Jxy, Jxx - Jyy) + np.float32(math.pi / 2)
     ux, uy = np.cos(theta), np.sin(theta)
 
@@ -728,11 +741,13 @@ def _contour_fields(prep, sx, sy, depth, facing, basis, params, origin, s, W, H,
         border[hi] |= cut
     clear = distance_transform_edt(~(border | ~mask)).astype(np.float32)
 
-    k = np.clip((tone - CONTOUR_BLANK) / (CONTOUR_FULL - CONTOUR_BLANK), 0.0, 1.0)
-    widest = max(float(params.hatch_spacing), 0.5) * pt
-    spacing = widest / (1.0 + k * (1.0 / CONTOUR_MIN_SPACING - 1.0))
-    spacing[~mask | (tone < CONTOUR_BLANK - CONTOUR_FADE)] = 0.0
-    return spacing, tone >= CONTOUR_BLANK, ux, uy, clear
+    k = np.clip(tone, 0.0, 1.0)
+    base = max(float(params.hatch_spacing), 0.5) * pt
+    wide = np.where(flat_px, CONTOUR_FLAT_GAP[0], CONTOUR_CURVED_GAP[0]) * base
+    close = np.where(flat_px, CONTOUR_FLAT_GAP[1], CONTOUR_CURVED_GAP[1]) * base
+    spacing = 1.0 / ((1.0 - k) / wide + k / close)
+    spacing[~mask | (tone < -CONTOUR_FADE)] = 0.0
+    return spacing, mask & (tone >= 0.0), ux, uy, clear
 
 
 def _stamp(img, pts, radius):
