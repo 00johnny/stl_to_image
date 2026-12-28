@@ -14,7 +14,8 @@ repeatable.
 - **Vector output** — PDF sheets (US letter, USPTO margins) or one SVG per
   figure, editable in Inkscape / Illustrator. PNG for previews.
 - **Optional surface shading** — off by default. `contour` draws lines that
-  follow the surface and close up gradually as it turns from the light;
+  follow the surface and crowd towards its outlines, leaving the middle white,
+  tuned against real design patent drawings;
   `hatch` (straight lines at one angle) and `stipple` are also available.
 
   ![Straight hatching compared with contour shading on a cylinder, a dome and a stepped block](docs/contour-shading.png)
