@@ -323,10 +323,11 @@ STUB_PX = 5             # px; a visible piece this short of a mostly hidden edge
 DEPTH_TOLERANCE = 2e-4  # of the depth range; how far behind a surface still counts as on it
 
 
-def _visible_segments(ax, ay, az, bx, by, bz, zdil, eps, zone, chunk=4_000_000):
+def _visible_segments(ax, ay, az, bx, by, bz, zbuf, zdil, eps, zone, slopes, chunk=4_000_000):
     """Split each edge into ~1px pieces, test each against the depth buffer and
     return the visible runs as (S,2,2) pixel segments, their source edge index and
-    whether they lie in `zone` (a boolean image). Runs are split where that changes."""
+    whether they lie in `zone` (a boolean image). `slopes` (E,2,2) is the depth
+    gradient of the two faces beside each edge, NaN where there is none to use. Runs are split where that changes."""
     H, W = zdil.shape
     n = np.maximum(1, np.ceil(np.hypot(bx - ax, by - ay))).astype(np.int64)
     out_seg, out_edge, out_zone = [], [], []
@@ -347,6 +348,14 @@ def _visible_segments(ax, ay, az, bx, by, bz, zdil, eps, zone, chunk=4_000_000):
         ix = np.clip(x.astype(np.int64), 0, W - 1)
         iy = np.clip(y.astype(np.int64), 0, H - 1)
         vis = z <= zdil[iy, ix] + eps
+        # At the bottom of a groove every pixel centre lies nearer than the edge
+        # itself. The edge shows if the pixel shows one of the faces beside it.
+        rest = np.flatnonzero(~vis)
+        dx, dy = ix[rest] + 0.5 - x[rest], iy[rest] + 0.5 - y[rest]
+        g, seen = slopes[eid[rest]], zbuf[iy[rest], ix[rest]]
+        for f in (0, 1):
+            here = z[rest] + g[:, f, 0] * dx + g[:, f, 1] * dy
+            vis[rest] |= np.abs(seen - here) <= eps
         inz = zone[iy, ix]
 
         # The depth test is a pixel or two generous, so a hidden edge shows for a
@@ -1023,11 +1032,22 @@ def compute_view(prep: PreparedMesh, name: str, az: float, el: float,
     edges = np.concatenate([prep.adj_edges[sil], prep.odd_edges, prep.adj_edges[crease]])
     n_outline = int(sil.sum()) + len(prep.odd_edges)
 
+    slopes = np.full((len(edges), 2, 2), np.nan)
+    tri = prep.faces
+    x1, y1, z1, x2, y2, z2 = (q[tri[:, i]] - q[tri[:, 0]] for i in (1, 2) for q in (px, py, depth))
+    det = x1 * y2 - x2 * y1
+    span2 = np.maximum(x1 ** 2 + y1 ** 2, x2 ** 2 + y2 ** 2)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        slope = np.stack([(z1 * y2 - z2 * y1) / det, (z2 * x1 - z1 * x2) / det], axis=1)
+    slope[np.abs(det) < 1e-6 * span2] = np.nan          # edge-on, so no depth to speak of
+    slopes[:int(sil.sum())] = slope[prep.adj_faces[sil]]
+    slopes[n_outline:] = slope[prep.adj_faces[crease]]
+
     a, b = edges[:, 0], edges[:, 1]
     # Only the outside of the object gets the heavy line. Edges inside it, even
     # where one part hides another, are drawn as detail.
-    segs, src, outside = _visible_segments(px[a], py[a], depth[a], px[b], py[b], depth[b], zdil, eps,
-                                           _around_object(zbuf))
+    segs, src, outside = _visible_segments(px[a], py[a], depth[a], px[b], py[b], depth[b], zbuf, zdil, eps,
+                                           _around_object(zbuf), slopes)
     is_outline = (src < n_outline) & outside
     min_len = float(params.min_line_px)
     to_units = lambda p: (p - pad) / s + np.array([xmin, ymin])
