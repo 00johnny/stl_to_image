@@ -10,7 +10,8 @@ Pipeline (all geometry, no AI, fully deterministic):
   5. Hidden-line removal: sample each candidate edge against the depth buffer
      and keep only the visible runs
   6. Chain visible pieces into polylines
-  7. Optional image-space surface shading (line hatching or stippling)
+  7. Optional surface shading: contour lines that follow the surface, flat
+     line hatching, or stippling
   8. Render with matplotlib -> PNG, SVG or PDF (vector)
 
 A "standard" view set produces the seven views normally filed with a design
@@ -65,11 +66,11 @@ class DrawingParams:
         min_line_px: float = 3.0,          # drop visible fragments shorter than this
         hlr_resolution: int = 2400,        # depth-buffer size (long side, px)
         # Surface shading
-        shading: str = "none",             # "none", "hatch" or "stipple"
+        shading: str = "none",             # "none", "contour", "hatch" or "stipple"
         light_azimuth: float = 135.0,      # on the page: 0 = right, 90 = up, 135 = upper left
         light_elevation: float = 45.0,     # toward the viewer
-        hatch_angle: float = 45.0,         # degrees
-        hatch_spacing: float = 5.0,        # pt between the sparsest hatch lines / stipple cell
+        hatch_angle: float = 45.0,         # degrees ("hatch" only)
+        hatch_spacing: float = 5.0,        # pt between the sparsest shading lines / stipple cell
         # Output
         output_dpi: int = 300,
         image_width_inches: float = 6.0,
@@ -129,6 +130,7 @@ class PreparedMesh:
     adj_edges: np.ndarray       # (A,2) vertex indices of that edge
     adj_angles: np.ndarray      # (A,) angle between the two face normals
     odd_edges: np.ndarray       # (B,2) edges with 1 or 3+ faces (open / non-manifold)
+    smooth_cache: dict = field(default_factory=dict)   # crease angle -> SmoothSurface
 
 
 def prepare_mesh(stl_bytes: bytes, params: DrawingParams) -> PreparedMesh:
@@ -499,6 +501,381 @@ def _stipple_dots(dark, mask, cell_px):
 
 
 # ─────────────────────────────────────────────────────────────────────────────
+# Contour shading (optional)
+#
+# Lines run along the surface: down the length of a cylinder, around a dome.
+# Each line follows a path of equal tone, so it never breaks up part-way, and
+# the gap to the next line shrinks steadily as the surface turns from the light.
+# Tone comes from normals blended across smooth joins but never across creases.
+# ─────────────────────────────────────────────────────────────────────────────
+
+CONTOUR_BLANK = 0.30        # surfaces lit better than this stay white
+CONTOUR_FADE = 0.05         # a line already under way may run this far past that
+CONTOUR_FULL = 1.35         # darkness (1 - n.light) that gets the closest spacing
+CONTOUR_MIN_SPACING = 0.36  # closest spacing as a fraction of hatch_spacing
+CONTOUR_EDGE_GAP_PT = 1.3   # shading stops this far short of outlines and creases
+CONTOUR_PX_PER_PT = 4.0     # sampling resolution on the page
+
+
+@dataclass
+class SmoothSurface:
+    corner_normals: np.ndarray  # (F,3,3) float32, blended across smooth joins only
+    region: np.ndarray          # (F,) faces connected without crossing a crease
+    flat_dir: np.ndarray        # (F,3) line direction to use where the face is flat
+
+
+def _smooth_surface(prep: PreparedMesh, crease_deg: float) -> SmoothSurface:
+    cached = prep.smooth_cache.get(crease_deg)
+    if cached is not None:
+        return cached
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
+
+    def components(a, b, n):
+        g = coo_matrix((np.ones(len(a), dtype=np.int8), (a, b)), shape=(n, n))
+        return connected_components(g, directed=False)
+
+    V, F, N = prep.vertices, prep.faces, prep.face_normals
+    nf = len(F)
+    smooth = prep.adj_angles <= math.radians(crease_deg)
+    fa, fb = prep.adj_faces[smooth].T
+    _, region = components(fa, fb, nf)
+
+    # Corners that meet at a vertex share a normal if they are joined through
+    # smooth edges; corners across a crease stay separate.
+    ca, cb = [], []
+    for v in prep.adj_edges[smooth].T:
+        ca.append(fa * 3 + np.argmax(F[fa] == v[:, None], axis=1))
+        cb.append(fb * 3 + np.argmax(F[fb] == v[:, None], axis=1))
+    ngroups, group = components(np.concatenate(ca), np.concatenate(cb), nf * 3)
+
+    # Weight by corner angle, so the way a wall was split into triangles does not
+    # matter, and by coplanar patch area, so a large flat stays flat up to the
+    # fillet it runs into.
+    tri = V[F]
+    e = np.roll(tri, -1, axis=1) - tri
+    e /= np.maximum(np.linalg.norm(e, axis=2, keepdims=True), 1e-300)
+    angle = np.arccos(np.clip(-np.einsum("ijk,ijk->ij", e, np.roll(e, 1, axis=1)), -1.0, 1.0))
+    area = np.linalg.norm(np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0]), axis=1)
+    same = prep.adj_angles < math.radians(0.1)
+    npatch, patch = components(prep.adj_faces[same, 0], prep.adj_faces[same, 1], nf)
+    patch_area = np.bincount(patch, area, npatch)
+    w = (angle * patch_area[patch][:, None]).ravel()
+    summed = np.stack([np.bincount(group, w * np.repeat(N[:, k], 3), ngroups) for k in range(3)], axis=1)
+    summed /= np.maximum(np.linalg.norm(summed, axis=1, keepdims=True), 1e-300)
+
+    # A corner on the rim of a smooth area only has neighbours on one side, so
+    # its blended normal leans inwards and the shading would hook at the rim.
+    # Continue the trend across the outermost facet instead.
+    rim_edges = [prep.odd_edges.ravel(), prep.adj_edges[~smooth].ravel()]
+    rim_vertex = np.zeros(len(V), dtype=bool)
+    rim_vertex[np.concatenate(rim_edges)] = True
+    key, first = np.unique(np.repeat(patch, 3).astype(np.int64) * len(V) + F.ravel(),
+                                return_index=True)
+    pc, gc, rim = key // len(V), group[first], rim_vertex[key % len(V)]
+    n_rim, n_all = np.bincount(pc[rim], minlength=npatch), np.bincount(pc, minlength=npatch)
+    inner = np.stack([np.bincount(pc[~rim], summed[gc[~rim], k], npatch) for k in range(3)], axis=1)
+    patch_n = np.stack([np.bincount(patch, N[:, k], npatch) for k in range(3)], axis=1)
+    patch_n /= np.maximum(np.linalg.norm(patch_n, axis=1, keepdims=True), 1e-300)
+    use = rim & (n_all[pc] > n_rim[pc])
+    if use.any():
+        guess = (n_all[pc[use], None] * patch_n[pc[use]] - inner[pc[use]]) / n_rim[pc[use], None]
+        better = np.stack([np.bincount(gc[use], guess[:, k], ngroups) for k in range(3)], axis=1)
+        size = np.linalg.norm(better, axis=1)
+        ok = size > 1e-9
+        better[ok] /= size[ok, None]
+        ok &= np.einsum("ij,ij->i", better, summed) > math.cos(math.radians(crease_deg))
+        summed[ok] = better[ok]
+    corner_normals = summed[group].reshape(nf, 3, 3).astype(np.float32)
+
+    # Flat faces have no contour to follow. Walls and slopes get lines that run
+    # up and down them; level faces get lines parallel to their longest edge, or
+    # level on the page (left as zero here) if they are round.
+    flat_dir = np.array([0.0, 0.0, 1.0]) - N[:, 2:3] * N
+    level = np.abs(N[:, 2]) > 0.98
+    if level.any():
+        longest = np.zeros((npatch, 3))
+        d = V[prep.adj_edges[~same, 1]] - V[prep.adj_edges[~same, 0]]
+        order = np.argsort(np.linalg.norm(d, axis=1), kind="stable")
+        for side in (0, 1):
+            longest[patch[prep.adj_faces[~same, side][order]]] = d[order]   # last write = longest
+        longest[np.linalg.norm(longest, axis=1) < 0.25 * np.sqrt(patch_area)] = 0.0
+        flat_dir[level] = longest[patch[level]]
+        flat_dir[level] -= np.einsum("ij,ij->i", flat_dir[level], N[level])[:, None] * N[level]
+
+    out = SmoothSurface(corner_normals, region, flat_dir)
+    prep.smooth_cache.clear()
+    prep.smooth_cache[crease_deg] = out
+    return out
+
+
+def _smooth_within(fields, label, zc, reach):
+    """Blur the images in `fields` without mixing across labels or depth jumps.
+    Label -1 takes no part."""
+    step = 1
+    while step <= reach:
+        for axis in (0, 1):
+            if label.shape[axis] <= step:
+                continue
+            lo = (slice(None, -step),) if axis == 0 else (slice(None), slice(None, -step))
+            hi = (slice(step, None),) if axis == 0 else (slice(None), slice(step, None))
+            link = (label[lo] == label[hi]) & (label[lo] >= 0) & (np.abs(zc[lo] - zc[hi]) < 8.0 * step)
+            for f in fields:
+                flow = np.where(link, (f[hi] - f[lo]) * 0.25, 0.0).astype(f.dtype)
+                f[lo] += flow
+                f[hi] -= flow
+        step *= 2
+
+
+def _contour_fields(prep, sx, sy, depth, facing, basis, params, origin, s, W, H, pt):
+    """Per-pixel line spacing (0 = no line may pass), whether to shade, direction, and distance to the
+    nearest outline or crease. `s` is pixels per model unit, `pt` pixels per point."""
+    from scipy.ndimage import distance_transform_edt
+
+    px, py = (sx - origin[0]) * s, (sy - origin[1]) * s
+    _, ids = rasterize(px, py, depth, prep.faces, W, H, want_ids=True)
+    mask = ids >= 0
+    used, inv = np.unique(ids[mask], return_inverse=True)    # only faces that are seen
+    surf = _smooth_surface(prep, float(params.crease_angle_deg))
+
+    r, u, c = basis
+    cam = np.stack([r, u, c], axis=1)
+    F = prep.faces[used]
+    sign = np.where(facing[used], 1.0, -1.0)
+    ncorner = (surf.corner_normals[used] @ cam) * sign[:, None, None]
+    la, le = math.radians(params.light_azimuth), math.radians(params.light_elevation)
+    light = np.array([math.cos(le) * math.cos(la), math.cos(le) * math.sin(la), math.sin(le)])
+    dark = 1.0 - ncorner @ light
+    toward = -1.0 / depth if params.projection == "perspective" else depth
+    zcorner = toward[F] * s
+
+    # Every quantity below is linear over a triangle, so its page gradient is
+    # exact and constant per face.
+    X, Y = px[F], py[F]
+    ex1, ey1, ex2, ey2 = X[:, 1] - X[:, 0], Y[:, 1] - Y[:, 0], X[:, 2] - X[:, 0], Y[:, 2] - Y[:, 0]
+    det = ex1 * ey2 - ex2 * ey1
+
+    def gradient(q):
+        a, b = q[:, 1] - q[:, 0], q[:, 2] - q[:, 0]
+        return (a * ey2 - b * ey1) / det, (b * ex1 - a * ex2) / det
+
+    rows, cols = np.nonzero(mask)
+    dx, dy = cols + 0.5 - X[inv, 0], rows + 0.5 - Y[inv, 0]
+
+    def image(q, fill):
+        gx, gy = gradient(q)
+        val = q[inv, 0] + gx[inv] * dx + gy[inv] * dy
+        out = np.full((H, W), fill, dtype=np.float32)
+        out[mask] = np.clip(val, q.min(axis=1)[inv], q.max(axis=1)[inv])
+        return out
+
+    tone = image(dark, 0.0)
+    zc = image(zcorner, 0.0)
+
+    # Direction. Tone changes fastest across a contour line, so lines run at
+    # right angles to its gradient. A little of the full normal gradient keeps
+    # this stable along ridges where the tone itself is level.
+    gx, gy = gradient(dark)
+    Jxx, Jxy, Jyy = gx * gx, gx * gy, gy * gy
+    bend = np.zeros(len(used))
+    for k in range(3):
+        gx, gy = gradient(ncorner[:, :, k])
+        Jxx, Jxy, Jyy = Jxx + 0.05 * gx * gx, Jxy + 0.05 * gx * gy, Jyy + 0.05 * gy * gy
+        bend += gx * gx + gy * gy
+    flat = np.sqrt(bend) * pt < 3e-4          # radius above ~45 inches on the page
+    norm = np.where(flat, 1.0, Jxx + Jyy)     # equal say per pixel, however steep
+
+    def spread(per_face):
+        out = np.zeros((H, W), dtype=np.float32)
+        out[mask] = np.where(flat, 0.0, per_face / norm)[inv]
+        return out
+
+    region = np.full((H, W), -1, dtype=np.int64)
+    region[mask] = surf.region[used][inv]
+    flat_px = np.zeros((H, W), dtype=bool)
+    flat_px[mask] = flat[inv]
+    Jxx, Jxy, Jyy = spread(Jxx), spread(Jxy), spread(Jyy)
+    curved = np.where(flat_px, -1, region)
+    _smooth_within([Jxx, Jxy, Jyy, tone], curved, zc, 2.0 * pt)
+    theta = 0.5 * np.arctan2(2.0 * Jxy, Jxx - Jyy) + np.float32(math.pi / 2)
+    ux, uy = np.cos(theta), np.sin(theta)
+
+    # Flat faces: project the chosen direction on to the page (exact in
+    # orthographic, taken at the face centre in perspective).
+    if flat.any():
+        d = surf.flat_dir[used] @ cam
+        d[np.linalg.norm(d, axis=1) < 1e-12] = (1.0, 0.0, 0.0)
+        if params.projection == "perspective":
+            centre = zcorner.mean(axis=1) / s       # distance from the camera plane
+            mid = np.stack([X.mean(axis=1) / s + origin[0], Y.mean(axis=1) / s + origin[1]], axis=1)
+            D = prep.radius / math.sin(math.radians(min(max(float(params.fov_deg), 5.0), 120.0)) / 2.0) * 1.05
+            d = np.stack([d[:, 0] * D / centre + mid[:, 0] * d[:, 2] / centre,
+                          d[:, 1] * D / centre + mid[:, 1] * d[:, 2] / centre], axis=1)
+        ang = np.arctan2(d[:, 1], d[:, 0])
+        ux[flat_px] = np.cos(ang)[inv][flat[inv]]
+        uy[flat_px] = np.sin(ang)[inv][flat[inv]]
+
+    # Lines keep clear of creases, outlines and places where one part of a
+    # surface passes in front of another.
+    gx, gy = gradient(zcorner)
+    slope = np.full((H, W), np.inf, dtype=np.float32)
+    slope[mask] = np.hypot(gx, gy)[inv]
+    border = np.zeros((H, W), dtype=bool)
+    for lo, hi in (((slice(None, -1),), (slice(1, None),)),
+                   ((slice(None), slice(None, -1)), (slice(None), slice(1, None)))):
+        cut = (region[lo] != region[hi]) | (np.abs(zc[lo] - zc[hi]) > 4.0 + 2.0 * np.minimum(slope[lo], slope[hi]))
+        border[lo] |= cut
+        border[hi] |= cut
+    clear = distance_transform_edt(~(border | ~mask)).astype(np.float32)
+
+    k = np.clip((tone - CONTOUR_BLANK) / (CONTOUR_FULL - CONTOUR_BLANK), 0.0, 1.0)
+    widest = max(float(params.hatch_spacing), 0.5) * pt
+    spacing = widest / (1.0 + k * (1.0 / CONTOUR_MIN_SPACING - 1.0))
+    spacing[~mask | (tone < CONTOUR_BLANK - CONTOUR_FADE)] = 0.0
+    return spacing, tone >= CONTOUR_BLANK, ux, uy, clear
+
+
+def _stamp(img, pts, radius):
+    """Mark every pixel within radius[i] of pts[i]."""
+    H, W = img.shape
+    m = int(math.ceil(radius.max())) + 1
+    oy, ox = np.mgrid[-m:m + 1, -m:m + 1]
+    oy, ox = oy.ravel(), ox.ravel()
+    ix = pts[:, :1].astype(np.int64) + ox
+    iy = pts[:, 1:].astype(np.int64) + oy
+    near = (ix + 0.5 - pts[:, :1]) ** 2 + (iy + 0.5 - pts[:, 1:]) ** 2 <= radius[:, None] ** 2
+    near &= (ix >= 0) & (ix < W) & (iy >= 0) & (iy < H)
+    img[iy[near], ix[near]] = True
+
+
+def _simplify(pts, tol):
+    """Drop points that lie within tol of the line through their neighbours."""
+    keep = np.zeros(len(pts), dtype=bool)
+    keep[[0, -1]] = True
+    todo = [(0, len(pts) - 1)]
+    while todo:
+        a, b = todo.pop()
+        if b - a < 2:
+            continue
+        d, q = pts[b] - pts[a], pts[a + 1:b] - pts[a]
+        n = math.hypot(d[0], d[1])
+        off = np.abs(d[0] * q[:, 1] - d[1] * q[:, 0]) / n if n > 1e-9 else np.hypot(q[:, 0], q[:, 1])
+        i = int(np.argmax(off))
+        if off[i] > tol:
+            keep[a + 1 + i] = True
+            todo += [(a, a + 1 + i), (a + 1 + i, b)]
+    return pts[keep]
+
+
+def _contour_lines(spacing, shaded, ux, uy, clear, pt):
+    """Evenly spaced streamlines: grow each new line beside an existing one, at
+    the spacing the tone asks for there. New lines start only where `shaded` is set. Returns a list
+    of pixel polylines."""
+    from collections import deque
+
+    H, W = spacing.shape
+    gap, step = CONTOUR_EDGE_GAP_PT * pt, 1.0 * pt
+    inked = (spacing > 0) & (clear >= gap)
+    no_seed = ~(inked & shaded)      # too close to an existing line to start one
+    no_pass = ~inked                 # too close to continue one
+    sp, fx, fy, blocked = spacing.item, ux.item, uy.item, no_pass.item
+    max_steps = int(4 * (W + H) / step)
+
+    def advance(x, y, dx, dy, h):
+        """One midpoint step. None when the way ahead is closed."""
+        for frac in (0.5, 1.0):
+            i = int(y) * W + int(x)
+            vx, vy = fx(i), fy(i)
+            dot = vx * dx + vy * dy
+            if dot < 0:
+                vx, vy, dot = -vx, -vy, -dot
+            if dot < 0.8:
+                return None
+            nx, ny = x + vx * h * frac, y + vy * h * frac
+            if not (0 <= nx < W and 0 <= ny < H) or blocked(int(ny) * W + int(nx)):
+                return None
+            if frac == 0.5:
+                mx, my, x0, y0 = nx, ny, x, y
+                x, y = mx, my
+                i = int(y) * W + int(x)
+                vx, vy = fx(i), fy(i)
+                if vx * dx + vy * dy < 0:
+                    vx, vy = -vx, -vy
+                if vx * dx + vy * dy < 0.8:
+                    return None
+                nx, ny = x0 + vx * h, y0 + vy * h
+                if not (0 <= nx < W and 0 <= ny < H) or blocked(int(ny) * W + int(nx)):
+                    return None
+                return nx, ny, vx, vy
+
+    def trace(x, y, dx, dy):
+        path, x0, y0 = [], x, y
+        near = max(0.6 * sp(int(y) * W + int(x)), 0.75 * step)
+        travelled_out = False
+        while len(path) < max_steps:
+            nxt = advance(x, y, dx, dy, step)
+            if nxt is None:                       # creep up to the edge
+                h = step / 2
+                while h > 0.2:
+                    nxt = advance(x, y, dx, dy, h)
+                    if nxt is not None:
+                        x, y, dx, dy = nxt
+                        path.append((x, y))
+                    h /= 2
+                return path, False
+            x, y, dx, dy = nxt
+            path.append((x, y))
+            dist = math.hypot(x - x0, y - y0)
+            if dist > 3 * near:
+                travelled_out = True
+            elif travelled_out and dist < near:   # back at the start: closed loop
+                path.append((x0, y0))
+                return path, True
+        return path, False
+
+    lines, queue = [], deque()
+    min_len, min_loose = 3.0 * pt, 14.0 * pt
+
+    def loose(p):
+        """True if a line stops here in mid-surface rather than at an edge."""
+        return clear.item(int(p[1]) * W + int(p[0])) > gap + 1.5 * pt
+
+    # Fallback seeds, darkest first, reach every area the growth step cannot.
+    g = max(int(pt), 1)
+    gy, gx = np.nonzero(~no_seed[::g, ::g])
+    order = np.argsort(spacing[::g, ::g][gy, gx], kind="stable")
+    scan = zip(((gx[order] * g) + 0.5).tolist(), ((gy[order] * g) + 0.5).tolist())
+    while True:
+        if queue:
+            x, y = queue.popleft()
+        else:
+            nxt = next(scan, None)
+            if nxt is None:
+                return lines
+            x, y = nxt
+        if not (0 <= x < W and 0 <= y < H) or no_seed.item(int(y) * W + int(x)):
+            continue
+        i = int(y) * W + int(x)
+        dx, dy = fx(i), fy(i)
+        ahead, closed = trace(x, y, dx, dy)
+        behind = [] if closed else trace(x, y, -dx, -dy)[0]
+        pts = np.array(behind[::-1] + [(x, y)] + ahead)
+        length = np.hypot(*np.diff(pts, axis=0).T).sum()
+        if length < min_len or (length < min_loose and not closed and (loose(pts[0]) or loose(pts[-1]))):
+            _stamp(no_seed, pts, np.full(len(pts), pt))    # a scrap: leave it out
+            continue
+        lines.append(_simplify(pts, 0.03 * pt))
+        ix, iy = pts[:, 0].astype(np.int64), pts[:, 1].astype(np.int64)
+        d = spacing[iy, ix]
+        _stamp(no_seed, pts, 0.92 * d)
+        _stamp(no_pass, pts, 0.60 * d)
+        nrm = np.stack([-uy[iy, ix], ux[iy, ix]], axis=1)
+        for i in range(0, len(pts), 4):
+            for sgn in (1.0, -1.0):
+                queue.append(tuple((pts[i] + sgn * d[i] * nrm[i]).tolist()))
+
+
+# ─────────────────────────────────────────────────────────────────────────────
 # One view
 # ─────────────────────────────────────────────────────────────────────────────
 
@@ -507,7 +884,7 @@ class ViewResult:
     name: str
     outline: list                 # polylines in view units
     detail: list
-    hatch: np.ndarray             # (S,2,2)
+    hatch: list                   # polylines, or an (S,2,2) array of segments
     dots: np.ndarray              # (M,2)
     extents: tuple                # xmin, xmax, ymin, ymax
     stats: dict = field(default_factory=dict)
@@ -567,6 +944,15 @@ def compute_view(prep: PreparedMesh, name: str, az: float, el: float,
             hatch = to_units(_hatch_lines(dark, mask, spacing_px, float(params.hatch_angle)))
         else:
             dots = to_units(_stipple_dots(dark, mask, spacing_px))
+    elif params.shading == "contour":
+        # Sampled at a fixed resolution on the page, whatever hlr_resolution is.
+        cs = min(72.0 * inches_per_unit * CONTOUR_PX_PER_PT, s * 4000.0 / res)
+        origin = (xmin - pad / cs, ymin - pad / cs)
+        cw = int(math.ceil((xmax - xmin) * cs)) + 2 * pad
+        ch = int(math.ceil((ymax - ymin) * cs)) + 2 * pad
+        pt = cs / (72.0 * inches_per_unit)
+        fields = _contour_fields(prep, sx, sy, depth, facing, basis, params, origin, cs, cw, ch, pt)
+        hatch = [p / cs + np.array(origin) for p in _contour_lines(*fields, pt)]
 
     return ViewResult(name, outline, detail, hatch, dots, (xmin, xmax, ymin, ymax),
                       stats={"buffer": (W, H), "candidate_edges": int(len(edges)),
@@ -594,7 +980,7 @@ def _draw_view(ax, view: ViewResult, cx, cy, scale, params, label=None):
     tf = lambda p: p * scale + off
     kw = dict(colors="black", capstyle="round", joinstyle="round")
     if len(view.hatch):
-        ax.add_collection(LineCollection(tf(view.hatch), linewidths=0.35, zorder=1, **kw))
+        ax.add_collection(LineCollection([tf(h) for h in view.hatch], linewidths=0.35, zorder=1, **kw))
     if len(view.dots):
         d = tf(view.dots)
         ax.scatter(d[:, 0], d[:, 1], s=0.5, c="black", linewidths=0, zorder=1)
@@ -756,13 +1142,17 @@ def main(argv=None):
     ap.add_argument("--up", choices=["z", "y"], default="z")
     ap.add_argument("--rotate", type=float, default=0.0, help="spin model about the up axis (deg)")
     ap.add_argument("--crease", type=float, default=25.0)
-    ap.add_argument("--shading", choices=["none", "hatch", "stipple"], default="none")
+    ap.add_argument("--shading", choices=["none", "contour", "hatch", "stipple"], default="none",
+                    help="contour: lines that follow the surface; hatch: straight lines at one angle")
+    ap.add_argument("--shading-spacing", type=float, default=5.0,
+                    help="widest gap between shading lines (pt); smaller = darker")
     ap.add_argument("--resolution", type=int, default=2400)
     a = ap.parse_args(argv)
 
     params = DrawingParams(view_mode=a.views, output_format=a.format, view_azimuth=a.azimuth,
                            view_elevation=a.elevation, up_axis=a.up, model_rotation_deg=a.rotate,
-                           crease_angle_deg=a.crease, shading=a.shading, hlr_resolution=a.resolution)
+                           crease_angle_deg=a.crease, shading=a.shading,
+                           hatch_spacing=a.shading_spacing, hlr_resolution=a.resolution)
     t0 = time.time()
     with open(a.stl, "rb") as f:
         data, _, name = generate(f.read(), params)

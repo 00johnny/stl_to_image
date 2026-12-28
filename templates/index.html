@@ -324,15 +324,16 @@
           <label>Style</label>
           <select id="shading">
             <option value="none" selected>None (clean line drawing)</option>
-            <option value="hatch">Line shading</option>
+            <option value="contour">Contour lines (follow the surface)</option>
+            <option value="hatch">Straight lines (one angle)</option>
             <option value="stipple">Stippling</option>
           </select>
         </div>
-        <div class="param-row">
+        <div class="param-row" id="hatch-angle-row" hidden>
           <label>Line angle <span id="val-hatch_angle">45°</span></label>
           <input type="range" id="hatch_angle" min="0" max="179" step="1" value="45" />
         </div>
-        <div class="param-row">
+        <div class="param-row" id="hatch-spacing-row" hidden>
           <label>Spacing <span id="val-hatch_spacing">5pt</span></label>
           <input type="range" id="hatch_spacing" min="2" max="14" step="0.5" value="5" />
         </div>
@@ -424,6 +425,15 @@
     crease_angle_deg: '°',
     output_dpi: '',
   };
+
+  // Only show the shading controls the chosen style uses
+  const shadingSelect = document.getElementById('shading');
+  function syncShadingControls() {
+    document.getElementById('hatch-angle-row').hidden = shadingSelect.value !== 'hatch';
+    document.getElementById('hatch-spacing-row').hidden = shadingSelect.value === 'none';
+  }
+  shadingSelect.addEventListener('change', syncShadingControls);
+  syncShadingControls();
 
   document.querySelectorAll('input[type=range]').forEach(slider => {
     const display = document.getElementById('val-' + slider.id);

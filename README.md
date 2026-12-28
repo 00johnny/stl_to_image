@@ -13,7 +13,12 @@ repeatable.
   and bottom, all orthographic and all at one shared scale.
 - **Vector output** — PDF sheets (US letter, USPTO margins) or one SVG per
   figure, editable in Inkscape / Illustrator. PNG for previews.
-- **Optional surface shading** — line shading or stippling. Off by default.
+- **Optional surface shading** — off by default. `contour` draws lines that
+  follow the surface and close up gradually as it turns from the light;
+  `hatch` (straight lines at one angle) and `stipple` are also available.
+
+  ![Straight hatching compared with contour shading on a cylinder, a dome and a stepped block](docs/contour-shading.png)
+
 - **Large files** — a 3.5 million-triangle STL takes about 10 s to load and
   2–3 s per view on a 2-core machine. No GPU needed.
 
@@ -30,6 +35,7 @@ Command line (handy for big files):
     python patent_drawing.py part.stl --format svg            # zip of 7 SVGs
     python patent_drawing.py part.stl --views single --azimuth 45 --elevation 30 --format png
     python patent_drawing.py part.stl --up y --rotate 90      # fix orientation
+    python patent_drawing.py part.stl --shading contour       # lines that follow the surface
 
 Orientation: Z is "up" and the front view looks at the model along +Y. If your
 STL is oriented differently use `--up y` and/or `--rotate 90|180|270`
@@ -42,14 +48,19 @@ STL is oriented differently use `--up y` and/or `--rotate 90|180|270`
 | `crease_angle_deg` | Edges are drawn where surfaces meet at more than this angle. Lower = more lines on curved areas, higher = fewer. |
 | `hlr_resolution` | Depth-buffer size used for the visibility test. Raise (up to 6000) for very fine detail. |
 | `line_width_outline` / `line_width_detail` | Outline and interior line weights in points. |
-| `shading` | `none`, `hatch` or `stipple`. |
+| `shading` | `none`, `contour`, `hatch` or `stipple`. |
+| `hatch_spacing` | Widest gap between shading lines in points (`--shading-spacing`). Lower = darker. |
+| `light_azimuth` / `light_elevation` | Where the light comes from. The default is the upper left at 45°. |
 
 ## Before filing
 
 The output is an accurate base drawing, not a finished filing. A design patent
 normally still needs:
 
-- surface shading that shows contour (the built-in shading is a starting point),
+- a check that the shading shows every contour clearly. Don't shade parts that
+  are drawn in broken lines, and avoid `hatch` at a slant on ordinary surfaces:
+  the USPTO reads oblique lines as transparent or highly polished
+  ([USPTO design patent guide](https://www.uspto.gov/patents/basics/apply/design-patent)),
 - broken lines for anything shown but not claimed — a legal decision,
 - a review against 37 CFR 1.84 / 1.152 by a patent attorney or illustrator.
 
