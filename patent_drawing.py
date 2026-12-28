@@ -319,6 +319,10 @@ def _max_filter3(d: np.ndarray) -> np.ndarray:
 # Hidden-line removal
 # ─────────────────────────────────────────────────────────────────────────────
 
+STUB_PX = 5             # px; a visible piece this short of a mostly hidden edge is dropped
+DEPTH_TOLERANCE = 2e-4  # of the depth range; how far behind a surface still counts as on it
+
+
 def _visible_segments(ax, ay, az, bx, by, bz, zdil, eps, zone, chunk=4_000_000):
     """Split each edge into ~1px pieces, test each against the depth buffer and
     return the visible runs as (S,2,2) pixel segments, their source edge index and
@@ -344,6 +348,28 @@ def _visible_segments(ax, ay, az, bx, by, bz, zdil, eps, zone, chunk=4_000_000):
         iy = np.clip(y.astype(np.int64), 0, H - 1)
         vis = z <= zdil[iy, ix] + eps
         inz = zone[iy, ix]
+
+        # The depth test is a pixel or two generous, so a hidden edge shows for a
+        # moment where it meets a visible one, and a visible edge runs on slightly
+        # behind whatever covers it. Bridge pinholes, drop the stubs, trim the ends.
+        def runs(flag):
+            new = np.ones(total, dtype=bool)
+            new[1:] = (eid[1:] != eid[:-1]) | (flag[1:] != flag[:-1])
+            start = np.flatnonzero(new)
+            return start, np.diff(np.r_[start, total])
+
+        rs, length = runs(vis)
+        inner = (k[rs] > 0) & (k[rs] + length < ne[rs])
+        vis |= np.repeat(~vis[rs] & inner & (length <= 2), length)
+        rs, length = runs(vis)
+        vis &= ~np.repeat(vis[rs] & (length <= STUB_PX) & (length * 3 <= ne[rs]), length)
+        same = eid[1:] == eid[:-1]
+        before, after = vis[:-1].copy(), vis[1:].copy()
+        vis[1:] &= before | ~same
+        vis[:-1] &= after | ~same
+        # An inside edge that runs up to the outline is not part of it.
+        rs, length = runs(inz)
+        inz &= ~np.repeat(inz[rs] & (length <= STUB_PX) & (length * 3 <= ne[rs]), length)
 
         change = np.ones(total, dtype=bool)
         change[1:] = (eid[1:] != eid[:-1]) | (vis[1:] != vis[:-1]) | (inz[1:] != inz[:-1])
@@ -987,7 +1013,7 @@ def compute_view(prep: PreparedMesh, name: str, az: float, el: float,
     want_shade = params.shading in ("hatch", "stipple")
     zbuf, ids = rasterize(px, py, depth, prep.faces, W, H, want_ids=want_shade)
     zdil = _max_filter3(zbuf)
-    eps = 2e-3 * float(depth.max() - depth.min() + 1e-30)
+    eps = DEPTH_TOLERANCE * float(depth.max() - depth.min() + 1e-30)
 
     # Candidate edges. Creases are tested on both sides of the object: the
     # depth buffer, not face direction, decides what is visible.
