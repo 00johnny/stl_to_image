@@ -26,10 +26,17 @@ repeatable.
 
 Web app:
 
-    ./install.sh
-    python app.py            # http://localhost:5050
+    ./run.sh                 # Mac / Linux
+    run.bat                  # Windows (or double-click it)
 
-Command line (handy for big files):
+Then open http://localhost:5050. The script finds Python 3.9+, creates the
+virtual environment, installs the dependencies and starts the app. Later runs
+skip whatever is already done, and reinstall only when `requirements.txt`
+changes.
+
+Command line (handy for big files). Run `run.sh` or `run.bat` once first, then
+activate the environment with `source venv/bin/activate` (Windows:
+`venv\Scripts\activate`):
 
     python patent_drawing.py part.stl                         # 7 views -> patent_drawings.pdf
     python patent_drawing.py part.stl --format svg            # zip of 7 SVGs
