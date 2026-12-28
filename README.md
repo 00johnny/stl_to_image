@@ -55,7 +55,7 @@ STL is oriented differently use `--up y` and/or `--rotate 90|180|270`
 |---|---|
 | `crease_angle_deg` | Edges are drawn where surfaces meet at more than this angle. Lower = more lines on curved areas, higher = fewer. |
 | `hlr_resolution` | Depth-buffer size used for the visibility test. Raise (up to 6000) for very fine detail. |
-| `line_width_outline` / `line_width_detail` | Outline and interior line weights in points. |
+| `line_width_outline` / `line_width_detail` | Weight in points of the outside outline and of every edge inside it. Inside edges get thinner on their own where they are packed closely, such as small lettering. |
 | `shading` | `none`, `contour`, `hatch` or `stipple`. |
 | `hatch_spacing` | Widest gap between shading lines in points (`--shading-spacing`). Lower = darker. |
 | `light_azimuth` / `light_elevation` | Where the light comes from. The default is the upper left at 45°. |
