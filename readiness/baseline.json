@@ -1,0 +1,353 @@
+{
+ "Anatomical heart": {
+  "error": null,
+  "false_mm": 2.4,
+  "missing_mm": 0,
+  "rules": [
+   "sheet_numbers",
+   "sheet_numbers (shaded)",
+   "specks",
+   "specks (shaded)",
+   "text_height",
+   "text_height (shaded)"
+  ]
+ },
+ "Auger screw": {
+  "error": null,
+  "false_mm": 0,
+  "missing_mm": 0,
+  "rules": [
+   "sheet_numbers",
+   "sheet_numbers (shaded)",
+   "text_height",
+   "text_height (shaded)"
+  ]
+ },
+ "Ball in ring": {
+  "error": null,
+  "false_mm": 0,
+  "missing_mm": 0,
+  "rules": [
+   "sheet_numbers",
+   "sheet_numbers (shaded)",
+   "text_height",
+   "text_height (shaded)"
+  ]
+ },
+ "Bent sheet": {
+  "error": null,
+  "false_mm": 0,
+  "missing_mm": 0,
+  "rules": [
+   "sheet_numbers",
+   "sheet_numbers (shaded)",
+   "text_height",
+   "text_height (shaded)"
+  ]
+ },
+ "Bottle and screw cap": {
+  "error": null,
+  "false_mm": 0,
+  "missing_mm": 0,
+  "rules": [
+   "sheet_numbers",
+   "sheet_numbers (shaded)",
+   "text_height",
+   "text_height (shaded)"
+  ]
+ },
+ "Bracket": {
+  "error": null,
+  "false_mm": 0,
+  "missing_mm": 0,
+  "rules": [
+   "sheet_numbers",
+   "sheet_numbers (shaded)",
+   "text_height",
+   "text_height (shaded)"
+  ]
+ },
+ "Cat gear case": {
+  "error": null,
+  "false_mm": 191.7,
+  "missing_mm": 0,
+  "rules": [
+   "sheet_numbers",
+   "sheet_numbers (shaded)",
+   "text_height",
+   "text_height (shaded)"
+  ]
+ },
+ "Coil spring": {
+  "error": null,
+  "false_mm": 0,
+  "missing_mm": 0,
+  "rules": [
+   "sheet_numbers",
+   "sheet_numbers (shaded)",
+   "text_height",
+   "text_height (shaded)"
+  ]
+ },
+ "Ergonomic grip": {
+  "error": null,
+  "false_mm": 0,
+  "missing_mm": 0,
+  "rules": [
+   "sheet_numbers",
+   "sheet_numbers (shaded)",
+   "text_height",
+   "text_height (shaded)"
+  ]
+ },
+ "Flush assembly": {
+  "error": null,
+  "false_mm": 201.2,
+  "missing_mm": 0,
+  "rules": [
+   "sheet_numbers",
+   "sheet_numbers (shaded)",
+   "text_height",
+   "text_height (shaded)"
+  ]
+ },
+ "Gear pair on base": {
+  "error": null,
+  "false_mm": 0,
+  "missing_mm": 23.5,
+  "rules": [
+   "sheet_numbers",
+   "sheet_numbers (shaded)",
+   "text_height",
+   "text_height (shaded)"
+  ]
+ },
+ "Grooved block": {
+  "error": null,
+  "false_mm": 0,
+  "missing_mm": 1109.2,
+  "rules": [
+   "sheet_numbers",
+   "sheet_numbers (shaded)",
+   "text_height",
+   "text_height (shaded)"
+  ]
+ },
+ "Heat sink": {
+  "error": null,
+  "false_mm": 0,
+  "missing_mm": 0,
+  "rules": [
+   "sheet_numbers",
+   "sheet_numbers (shaded)",
+   "text_height",
+   "text_height (shaded)"
+  ]
+ },
+ "Hex bolt": {
+  "error": null,
+  "false_mm": 0,
+  "missing_mm": 0,
+  "rules": [
+   "sheet_numbers",
+   "sheet_numbers (shaded)",
+   "text_height",
+   "text_height (shaded)"
+  ]
+ },
+ "Hex nut": {
+  "error": null,
+  "false_mm": 0,
+  "missing_mm": 0,
+  "rules": [
+   "sheet_numbers",
+   "sheet_numbers (shaded)",
+   "text_height",
+   "text_height (shaded)"
+  ]
+ },
+ "Hose barb": {
+  "error": null,
+  "false_mm": 0,
+  "missing_mm": 1.1,
+  "rules": [
+   "sheet_numbers",
+   "sheet_numbers (shaded)",
+   "text_height",
+   "text_height (shaded)"
+  ]
+ },
+ "Long rod": {
+  "error": null,
+  "false_mm": 0,
+  "missing_mm": 0,
+  "rules": [
+   "sheet_numbers",
+   "sheet_numbers (shaded)",
+   "text_height",
+   "text_height (shaded)"
+  ]
+ },
+ "Low-angle facets": {
+  "error": null,
+  "false_mm": 0,
+  "missing_mm": 349.1,
+  "rules": [
+   "sheet_numbers",
+   "sheet_numbers (shaded)",
+   "text_height",
+   "text_height (shaded)"
+  ]
+ },
+ "Mouse skull": {
+  "error": null,
+  "false_mm": 0,
+  "missing_mm": 0,
+  "rules": [
+   "sheet_numbers",
+   "sheet_numbers (shaded)",
+   "specks",
+   "specks (shaded)",
+   "text_height",
+   "text_height (shaded)"
+  ]
+ },
+ "Nameplate": {
+  "error": null,
+  "false_mm": 0,
+  "missing_mm": 0,
+  "rules": [
+   "sheet_numbers",
+   "sheet_numbers (shaded)",
+   "text_height",
+   "text_height (shaded)"
+  ]
+ },
+ "Night light cover": {
+  "error": null,
+  "false_mm": 346.7,
+  "missing_mm": 161.5,
+  "rules": [
+   "sheet_numbers",
+   "sheet_numbers (shaded)",
+   "text_height",
+   "text_height (shaded)"
+  ]
+ },
+ "Organic blob": {
+  "error": null,
+  "false_mm": 0,
+  "missing_mm": 0,
+  "rules": [
+   "sheet_numbers",
+   "sheet_numbers (shaded)",
+   "text_height",
+   "text_height (shaded)"
+  ]
+ },
+ "Overlapping assembly": {
+  "error": null,
+  "false_mm": 0,
+  "missing_mm": 110.9,
+  "rules": [
+   "sheet_numbers",
+   "sheet_numbers (shaded)",
+   "text_height",
+   "text_height (shaded)"
+  ]
+ },
+ "Perforated plate": {
+  "error": null,
+  "false_mm": 0,
+  "missing_mm": 0,
+  "rules": [
+   "sheet_numbers",
+   "sheet_numbers (shaded)",
+   "text_height",
+   "text_height (shaded)"
+  ]
+ },
+ "Planetary set bolts": {
+  "error": null,
+  "false_mm": 0,
+  "missing_mm": 0,
+  "rules": [
+   "sheet_numbers",
+   "sheet_numbers (shaded)",
+   "specks",
+   "specks (shaded)",
+   "text_height",
+   "text_height (shaded)"
+  ]
+ },
+ "Rose vase": {
+  "error": null,
+  "false_mm": 0,
+  "missing_mm": 0,
+  "rules": [
+   "sheet_numbers",
+   "sheet_numbers (shaded)",
+   "text_height",
+   "text_height (shaded)"
+  ]
+ },
+ "Shallow steps": {
+  "error": null,
+  "false_mm": 0,
+  "missing_mm": 0,
+  "rules": [
+   "sheet_numbers",
+   "sheet_numbers (shaded)",
+   "text_height",
+   "text_height (shaded)"
+  ]
+ },
+ "Simulated scan": {
+  "error": null,
+  "false_mm": 0,
+  "missing_mm": 0,
+  "rules": [
+   "sheet_numbers",
+   "sheet_numbers (shaded)",
+   "specks",
+   "specks (shaded)",
+   "text_height",
+   "text_height (shaded)"
+  ]
+ },
+ "Statue, rough scan": {
+  "error": null,
+  "false_mm": 0,
+  "missing_mm": 0,
+  "rules": [
+   "sheet_numbers",
+   "sheet_numbers (shaded)",
+   "specks",
+   "specks (shaded)",
+   "text_height",
+   "text_height (shaded)"
+  ]
+ },
+ "Toy gearbox": {
+  "error": null,
+  "false_mm": 4796.2,
+  "missing_mm": 0,
+  "rules": [
+   "sheet_numbers",
+   "sheet_numbers (shaded)",
+   "text_height",
+   "text_height (shaded)"
+  ]
+ },
+ "Vented enclosure": {
+  "error": null,
+  "false_mm": 0,
+  "missing_mm": 0,
+  "rules": [
+   "sheet_numbers",
+   "sheet_numbers (shaded)",
+   "text_height",
+   "text_height (shaded)"
+  ]
+ }
+}

@@ -9,3 +9,6 @@ build/
 .DS_Store
 uploads/
 *.png
+readiness/downloads/
+readiness/own_parts/
+readiness/results/

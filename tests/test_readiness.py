@@ -1,0 +1,175 @@
+"""
+Two things are tested: that the checks themselves catch planted mistakes, and that
+no part made in code draws worse than it did when readiness/baseline.json was saved.
+
+    pip install -r requirements-dev.txt
+    python -m pytest
+"""
+
+import io
+import json
+
+import numpy as np
+import pytest
+import trimesh
+
+import patent_drawing as pd
+from readiness import parts, run, sheet_rules
+from readiness.reference import Reference, check_view
+
+SCALE = 0.05        # inches per part unit
+PART = {p.name: p for p in parts.MADE}
+
+
+def draw(stl, az=45.0, el=30.0, **kw):
+    params = pd.DrawingParams(**kw)
+    v = pd.compute_view(pd.prepare_mesh(stl, params), "view", az, el, params, SCALE)
+    return v.outline + v.detail
+
+
+def verdict(stl, lines, az=45.0, el=30.0, **kw):
+    return check_view(Reference(stl), "view", az, el, lines, SCALE, **kw)
+
+
+@pytest.fixture(scope="module")
+def bracket():
+    stl = PART["Bracket"].load()
+    return stl, draw(stl)
+
+
+# ── The line check ───────────────────────────────────────────────────────────
+
+def test_correct_drawing_passes(bracket):
+    c = verdict(*bracket)
+    assert c.ok and c.expected_mm > 100
+
+
+def test_erased_line_is_found(bracket):
+    stl, lines = bracket
+    cut = max(range(len(lines)), key=lambda i: np.hypot(*np.diff(lines[i], axis=0).T).sum())
+    c = verdict(stl, lines[:cut] + lines[cut + 1:])
+    assert c.missing and not c.false
+
+
+def test_small_gap_is_found():
+    """2 mm rubbed out of one straight edge of a cube."""
+    stl = trimesh.creation.box((20, 20, 20)).export(file_type="stl")
+    whole = [np.array(p, float) for p in ([(-10, -10), (10, -10)], [(10, -10), (10, 10)], [(10, 10), (-10, 10)], [(-10, 10), (-10, -10)])]
+    assert verdict(stl, whole, 0, 0).ok
+    g = 1.0 / (SCALE * 25.4)
+    broken = [np.array([(-10, -10), (-g, -10)]), np.array([(g, -10), (10, -10)])] + whole[1:]
+    c = verdict(stl, broken, 0, 0)
+    assert len(c.missing) == 1 and not c.false
+    assert 1.0 < c.missing[0][0] < 2.5
+
+
+def test_false_line_is_found(bracket):
+    stl, lines = bracket
+    c = verdict(stl, lines + [np.array([(4.0, -8.0), (14.0, -1.0)])])
+    assert c.false and not c.missing
+
+
+def test_shifted_line_is_both_missing_and_false(bracket):
+    stl, lines = bracket
+    c = verdict(stl, [l + 0.6 for l in lines])
+    assert c.missing and c.false
+
+
+def test_hidden_line_shown_is_false():
+    """A wire-frame drawing of a cube shows three edges that are really hidden."""
+    m = trimesh.creation.box((20, 20, 20))
+    stl = m.export(file_type="stl")
+    r, u = pd.camera_basis(45, 30)[:2]
+    wire = [np.column_stack([m.vertices[e] @ r, m.vertices[e] @ u])
+            for e, a in zip(m.face_adjacency_edges, m.face_adjacency_angles) if a > 0.1]
+    assert len(wire) == 12
+    c = verdict(stl, wire)
+    assert len(c.false) == 3 and not c.missing
+
+
+def test_edge_beside_a_steep_surface_counts():
+    """Seen almost edge-on, a surface changes depth fast. That must not hide its edge."""
+    stl = PART["Hex nut"].load()
+    assert not verdict(stl, draw(stl)).false
+
+
+def test_both_methods_look_from_the_same_side():
+    """An L-shape has no symmetry to hide a mirrored or upside-down view."""
+    stl = trimesh.util.concatenate([trimesh.creation.box((30, 20, 6)),
+                                    trimesh.creation.box((6, 20, 20)).apply_translation((12, 0, 13)),
+                                    trimesh.creation.box((4, 6, 4)).apply_translation((-10, -5, 5))]).export(file_type="stl")
+    for _, az, el in pd._standard_angles(pd.DrawingParams()):
+        assert not verdict(stl, draw(stl, az, el), az, el).missing
+
+
+# ── The sheet check ──────────────────────────────────────────────────────────
+
+@pytest.fixture(scope="module")
+def nut_views():
+    stl = PART["Flush assembly"].load()
+    p = pd.DrawingParams(view_mode="standard", output_format="pdf")
+    prep = pd.prepare_mesh(stl, p)
+    return p, [pd.compute_view(prep, n, az, el, p, 0.05) for n, az, el in pd._standard_angles(p)]
+
+
+def broken(views, scale=0.05, **kw):
+    p, v = views
+    params = pd.DrawingParams(**{**vars(p), **kw})
+    return {r.key for r in sheet_rules.check_pdf(pd._render_sheets_pdf(v, scale, params, params.views_per_sheet)) if not r.ok}
+
+
+def test_good_sheets_break_only_known_rules(nut_views):
+    assert broken(nut_views) <= {"sheet_numbers", "text_height"}
+
+
+def test_missing_labels_are_found(nut_views):
+    assert "figures" in broken(nut_views, show_figure_label=False)
+
+
+def test_ink_in_the_margin_is_found(nut_views):
+    assert "margins" in broken(nut_views, scale=0.14)
+
+
+def test_hairlines_are_found(nut_views):
+    assert "thin" in broken(nut_views, line_width_outline=0.1)
+
+
+def test_wrong_view_is_found(nut_views):
+    p, v = nut_views
+    assert "matching" in broken((p, [v[0], v[1], v[2], v[3], v[1], v[5], v[6]]))
+
+
+def test_solid_black_is_found(nut_views):
+    p, v = nut_views
+    import copy
+    w = copy.copy(v[1])
+    w.detail = [np.array([(-10, y), (10, y)]) for y in np.arange(-5, 5, 0.1)]
+    w.detail_widths = np.full(len(w.detail), 0.7)
+    assert "crowding" in broken((p, [v[0], w] + v[2:]))
+
+
+def test_specks_are_found(nut_views):
+    p, v = nut_views
+    import copy
+    w = copy.copy(v[1])
+    w.detail = [np.array([(x, y), (x + 0.2, y)]) for x in range(-9, 9, 2) for y in range(-8, 9, 2)]
+    w.detail_widths = np.full(len(w.detail), 0.5)
+    assert "specks" in broken((p, [v[0], w] + v[2:]))
+
+
+def test_grey_ink_is_found(monkeypatch, nut_views):
+    real = pd.LineCollection
+    monkeypatch.setattr(pd, "LineCollection", lambda *a, **k: real(*a, **{**k, "colors": "#777777"}))
+    assert "black" in broken(nut_views)
+
+
+# ── The drawings ─────────────────────────────────────────────────────────────
+
+BASE = json.loads(run.BASELINE.read_text(encoding="utf-8"))
+
+
+@pytest.mark.parametrize("name", list(PART))
+def test_drawing_is_no_worse_than_before(name):
+    result = run.check_part(PART[name])
+    assert name in BASE, "new part: run  python -m readiness.run --update-baseline"
+    assert run.worse_than(result, BASE[name]) == []
