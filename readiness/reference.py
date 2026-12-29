@@ -47,12 +47,22 @@ def view_axes(azimuth_deg, elevation_deg):
     return right, np.cross(toward, right), toward
 
 
+def _orientation(up_axis, rotation_deg):
+    """Matrix that stands the part up: Y to Z if asked, then a turn about Z."""
+    a = math.radians(rotation_deg)
+    spin = np.array([[math.cos(a), -math.sin(a), 0], [math.sin(a), math.cos(a), 0], [0, 0, 1.0]])
+    return spin @ np.array([[1.0, 0, 0], [0, 0, -1], [0, 1, 0]]) if up_axis == "y" else spin
+
+
 class Reference:
     """The part, ready to have rays cast at it."""
 
-    def __init__(self, stl_bytes: bytes, centre_of: bytes | None = None):
-        """`centre_of`: another file whose middle the views are centred on."""
-        load = lambda data: np.asarray(trimesh.load(io.BytesIO(data), file_type="stl", force="mesh", process=False).triangles, dtype=np.float64)
+    def __init__(self, stl_bytes: bytes, centre_of: bytes | None = None, up_axis="z", rotation_deg=0.0):
+        """`centre_of`: another file whose middle the views are centred on.
+        `up_axis` and `rotation_deg`: how the part is stood up before it is drawn."""
+        turn = _orientation(up_axis, rotation_deg)
+        load = lambda data: np.asarray(trimesh.load(io.BytesIO(data), file_type="stl", force="mesh", process=False).triangles,
+                                       dtype=np.float64) @ turn.T
         tri = load(stl_bytes)
         n = np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0])
         length = np.linalg.norm(n, axis=1)

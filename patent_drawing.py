@@ -22,9 +22,12 @@ and all at one shared scale.
 
 from __future__ import annotations
 
+import copy
 import io
 import math
+import os
 import zipfile
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -82,6 +85,8 @@ class DrawingParams:
         views_per_sheet: int = 2,          # PDF sheets of the standard set: 1 or 2
         show_figure_label: bool = True,
         figure_label: str = "FIG. 1",
+        sheet_title: str = "",             # PDF sheets: printed in the top margin, 37 CFR 1.84(c)
+        sheet_id: str = "",                # the same: inventor's name, docket or application number
         # Legacy fields from the first version (accepted, ignored)
         hatch_spacing_dense: float = 3.0,
         hatch_spacing_sparse: float = 14.0,
@@ -1522,25 +1527,106 @@ def _shared_scale(extents_list, cell_w, cell_h):
     return 0.94 * min(cell_w / max(mw, 1e-12), cell_h / max(mh, 1e-12))
 
 
-def _render_sheets_pdf(views, scale, params, per_sheet):
+def _sheet_cell(i, per_sheet):
+    """Middle of the space for view number i (from 0) on its sheet, in inches from the bottom left."""
+    cell_h = (SHEET_H - MARGIN_T - MARGIN_B - NUMBER_SPACE) / per_sheet
+    top = SHEET_H - MARGIN_T - NUMBER_SPACE - (i % per_sheet) * cell_h
+    return MARGIN_L + (SHEET_W - MARGIN_L - MARGIN_R) / 2.0, top - (cell_h - LABEL_SPACE) / 2.0
+
+
+def _render_sheets_pdf(views, scale, params, per_sheet, labels=None):
+    if labels is None:
+        labels = [f"FIG. {i + 1}" if params.show_figure_label else None for i in range(len(views))]
     buf = io.BytesIO()
-    uw = SHEET_W - MARGIN_L - MARGIN_R
-    uh = SHEET_H - MARGIN_T - MARGIN_B - NUMBER_SPACE
+    middle = _sheet_cell(0, per_sheet)[0]
     sheets = math.ceil(len(views) / per_sheet)
-    cell_h = uh / per_sheet
-    with PdfPages(buf) as pdf:
+    header = [t for t in (str(params.sheet_title).strip(), str(params.sheet_id).strip()) if t]
+    # Without a date, the same drawing always gives the same file.
+    with PdfPages(buf, metadata={"CreationDate": None}) as pdf:
         for i in range(0, len(views), per_sheet):
             fig, ax = _new_page(SHEET_W, SHEET_H, 72)
-            ax.text(MARGIN_L + uw / 2.0, SHEET_H - MARGIN_T - 0.02, f"{i // per_sheet + 1}/{sheets}", ha="center",
+            for k, text in enumerate(header):
+                ax.text(middle, SHEET_H - 0.38 - 0.25 * k, text, ha="center", va="top", fontsize=LABEL_PT,
+                        fontfamily="serif", color="black", parse_math=False)
+            ax.text(middle, SHEET_H - MARGIN_T - 0.02, f"{i // per_sheet + 1}/{sheets}", ha="center",
                     va="top", fontsize=NUMBER_PT, fontfamily="serif", color="black")
             for j, v in enumerate(views[i:i + per_sheet]):
-                top = SHEET_H - MARGIN_T - NUMBER_SPACE - j * cell_h
-                cy = top - (cell_h - LABEL_SPACE) / 2.0
-                _draw_view(ax, v, MARGIN_L + uw / 2.0, cy, scale, params,
-                           f"FIG. {i + j + 1}" if params.show_figure_label else None)
+                _draw_view(ax, v, *_sheet_cell(i + j, per_sheet), scale, params, labels[i + j])
             pdf.savefig(fig, facecolor="white")
             plt.close(fig)
     return buf.getvalue()
+
+
+@dataclass
+class SheetSet:
+    """Finished sheets, with what went into them."""
+    pdf: bytes
+    angles: list            # (name, azimuth, elevation) of each view
+    views: list
+    scale: float            # inches per part unit
+    per_sheet: int
+
+    def on_sheet(self, i, x_mm, y_mm):
+        """Where a point of view i, in sheet mm from the part's centre, lies:
+        sheet number (from 0), and share of the sheet from the left and from the top."""
+        v, (cx, cy) = self.views[i], _sheet_cell(i, self.per_sheet)
+        x = cx + x_mm / 25.4 - v.centre[0] * self.scale
+        y = cy + y_mm / 25.4 - v.centre[1] * self.scale
+        return i // self.per_sheet, x / SHEET_W, 1.0 - y / SHEET_H
+
+
+THREADED_FACES = 1_000_000      # bigger parts are drawn one view at a time, to save memory
+
+
+def _compute_views(prep, angles, params, scale):
+    """Several views at once: the array work leaves Python free to run threads side by side."""
+    workers = min(4, os.cpu_count() or 1, len(angles)) if len(prep.faces) <= THREADED_FACES else 1
+    if params.shading == "contour":
+        _smooth_surface(prep, float(params.crease_angle_deg))      # shared by all views, so work it out once
+    with ThreadPoolExecutor(workers) as pool:
+        return list(pool.map(lambda q: compute_view(prep, *q, params, scale), angles))
+
+
+def draw_sheets(prep: PreparedMesh, params: DrawingParams) -> SheetSet:
+    """The PDF sheets of the standard set, or one sheet holding a single view."""
+    p = copy.copy(params)
+    p.projection = "orthographic"
+    if p.view_mode == "standard":
+        angles, labels = _standard_angles(p), None
+        per_sheet = 1 if int(p.views_per_sheet) == 1 else 2
+    else:
+        angles, per_sheet = [("view", float(p.view_azimuth), float(p.view_elevation))], 1
+        labels = [str(p.figure_label).strip() if p.show_figure_label else None]
+    uw = SHEET_W - MARGIN_L - MARGIN_R
+    uh = (SHEET_H - MARGIN_T - MARGIN_B - NUMBER_SPACE) / per_sheet - LABEL_SPACE
+    scale = _shared_scale([view_extents(prep, az, el, p) for _, az, el in angles], uw, uh)
+    views = _compute_views(prep, angles, p, scale)
+    return SheetSet(_render_sheets_pdf(views, scale, p, per_sheet, labels), angles, views, scale, per_sheet)
+
+
+def _seen_from(azimuth, elevation):
+    """The sides a slanted view shows, in words: "top, front and right side"."""
+    az, el = math.radians(azimuth), math.radians(elevation)
+    shows = [(math.sin(el), "top", "bottom"), (math.cos(az) * math.cos(el), "front", "rear"),
+             (math.sin(az) * math.cos(el), "right side", "left side")]
+    sides = [pos if q > 0 else neg for q, pos, neg in shows if abs(q) > 0.02]
+    return " and ".join([", ".join(sides[:-1]), sides[-1]] if len(sides) > 1 else sides)
+
+
+def figure_descriptions(params: DrawingParams) -> list[str]:
+    """The sentences that go with the standard set in the text of a design application."""
+    title = str(params.sheet_title).strip() or "[title of the article]"
+    if title[1:2].islower():
+        title = title[0].lower() + title[1:]        # it lands in the middle of a sentence
+    if title.split()[0].lower() not in ("a", "an", "the"):
+        title = ("an " if title[0].lower() in "aeiou" else "a ") + title
+    usual = {"front": "front elevational", "rear": "rear elevational", "left side": "left side elevational",
+             "right side": "right side elevational", "top": "top plan", "bottom": "bottom plan"}
+    out = []
+    for i, (name, az, el) in enumerate(_standard_angles(params), 1):
+        kind = usual.get(name) or _seen_from(az, el) + " perspective"
+        out.append(f"FIG. {i} is a {kind} view " + (f"of {title}, showing the new design" if i == 1 else "thereof"))
+    return [t + (";" if i < len(out) - 2 else "; and" if i == len(out) - 2 else ".") for i, t in enumerate(out)]
 
 
 PREVIEW_CELL, PREVIEW_DPI = 5.0, 150    # inches per view, and pixels per inch
@@ -1594,20 +1680,14 @@ def generate(stl_bytes: bytes, params: DrawingParams, prep: PreparedMesh | None 
         label = params.figure_label if params.show_figure_label else None
         return _render_single(view, scale, params, fmt, label), MIMETYPES[fmt], f"patent_drawing.{fmt}"
 
+    if fmt == "pdf":
+        return draw_sheets(prep, params).pdf, MIMETYPES["pdf"], "patent_drawings.pdf"
+
     # Standard views: always orthographic, one shared scale.
-    import copy
     p = copy.copy(params)
     p.projection = "orthographic"
     angles = _standard_angles(p)
     extents = [view_extents(prep, az, el, p) for _, az, el in angles]
-
-    if fmt == "pdf":
-        per_sheet = 1 if int(p.views_per_sheet) == 1 else 2
-        uw = SHEET_W - MARGIN_L - MARGIN_R
-        uh = (SHEET_H - MARGIN_T - MARGIN_B - NUMBER_SPACE) / per_sheet - LABEL_SPACE
-        scale = _shared_scale(extents, uw, uh)
-        views = [compute_view(prep, n, az, el, p, scale) for n, az, el in angles]
-        return _render_sheets_pdf(views, scale, p, per_sheet), MIMETYPES["pdf"], "patent_drawings.pdf"
 
     if fmt == "svg":
         p.fit = "sphere"

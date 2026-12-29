@@ -111,7 +111,9 @@ def _bbox(mask):
     return (c[0], r[0], c[-1] + 1, r[-1] + 1) if len(r) else None
 
 
-def check_pdf(data: bytes) -> list[Rule]:
+def check_pdf(data: bytes, single=False) -> list[Rule]:
+    """`single`: the file holds one view, not the standard set, so the rules about sets are left out.
+    Its label may be missing: a lone view is not numbered, 1.84(u)(1)."""
     doc = pdfium.PdfDocument(data)
     px = DPI / MM
     out, views = [], []
@@ -124,12 +126,19 @@ def check_pdf(data: bytes) -> list[Rule]:
         sizes.append(next((k for k, s in SIZES.items() if abs(w - s[0]) < 1 and abs(h - s[1]) < 1), f"{w:.0f}x{h:.0f} mm"))
         ink, g = _render(page, DPI)
         grey |= g
+        words = _words(page)
+        # Title, inventor and docket number belong in the top margin: (c).
+        header = [t for t in words if t["y1"] < MARGINS["top"]]
+        words = [t for t in words if t not in header]
+        for t in header:
+            if t["x0"] < MARGINS["left"] or w - t["x1"] < MARGINS["right"] or t["y0"] < 5.0:
+                margin_bad.append(f"sheet {n}: the text at the top is too long")
+            ink[max(int(t["y0"] * px) - 3, 0):int(t["y1"] * px) + 4, max(int(t["x0"] * px) - 3, 0):int(t["x1"] * px) + 4] = False
         box = _bbox(ink)
         if box:
             got = dict(left=box[0] / px, top=box[1] / px, right=w - box[2] / px, bottom=h - box[3] / px)
             margin_bad += [f"sheet {n} {k} {got[k]:.1f} mm" for k in MARGINS if got[k] < MARGINS[k] - 0.1]
 
-        words = _words(page)
         figs = [t for t in words if re.fullmatch(r"FIG\. ?\d+[A-Z]?", t["text"])]
         nums = [t for t in words if re.fullmatch(r"\d+ ?/ ?\d+", t["text"])]
         stray += [t["text"] for t in words if t not in figs and t not in nums]
@@ -171,12 +180,16 @@ def check_pdf(data: bytes) -> list[Rule]:
                     gaps.append(t["text"])
                 views.append((int(re.search(r"\d+", t["text"]).group()), art[start:stop][y0:y1, x0:x1]))
             start = stop
+        if single and not figs and _bbox(art):
+            x0, y0, x1, y1 = _bbox(art)
+            views.append((1, art[y0:y1, x0:x1]))
 
     r = lambda key, ok, detail="": out.append(Rule(key, bool(ok), detail))
     r("size", len(set(sizes)) == 1 and sizes[0] in SIZES, ", ".join(sorted(set(sizes))))
     r("margins", not margin_bad, "; ".join(margin_bad))
     r("sheet_numbers", not sheet_bad, "no sheet number on " + ", ".join(sheet_bad) if sheet_bad else "")
-    r("figures", labels in (list(range(1, 8)), list(range(1, 9))), f"found {labels}")
+    if not single:
+        r("figures", labels in (list(range(1, 8)), list(range(1, 9))), f"found {labels}")
     dirty = [(n, k) for n, k in ((n, _specks(a, px)) for n, a in views) if k > SPECKS]
     r("specks", not dirty, ", ".join(f"FIG. {n}: {k} specks" for n, k in dirty))
     low = min(heights) if heights else 0.0
@@ -186,8 +199,9 @@ def check_pdf(data: bytes) -> list[Rule]:
     r("thin", thin >= THIN_PT - 1e-3, f"thinnest line {thin:.2f} pt")
     r("crowding", blobs == 0, f"{blobs:.1f} mm² runs together" if blobs else "")
     r("separate", not gaps, "too close: " + ", ".join(gaps) if gaps else "")
-    bad = _mismatches(dict(views), px)
-    r("matching", not bad, "; ".join(bad))
+    if not single:
+        bad = _mismatches(dict(views), px)
+        r("matching", not bad, "; ".join(bad))
     loose = _loose_fonts(data)
     r("fonts", not loose and not stray, "; ".join([f"font not embedded: {f}" for f in loose] + [f"text: {s}" for s in stray]))
     return out
