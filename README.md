@@ -60,6 +60,11 @@ STL is oriented differently use `--up y` and/or `--rotate 90|180|270`
 | `hatch_spacing` | Widest gap between shading lines in points (`--shading-spacing`). Lower = darker. |
 | `light_azimuth` / `light_elevation` | Where the light comes from. The default is the upper left at 45°. |
 
+## Checking drawing quality
+
+`python -m readiness.run` draws about 30 varied parts, checks every line and sheet, and
+writes a scorecard. See [readiness/README.md](readiness/README.md).
+
 ## Before filing
 
 The output is an accurate base drawing, not a finished filing. A design patent

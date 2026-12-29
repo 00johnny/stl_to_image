@@ -1,0 +1,199 @@
+{
+ "Anatomical heart": {
+  "error": null,
+  "false_mm": 0,
+  "missing_mm": 0,
+  "rules": [
+   "specks"
+  ]
+ },
+ "Auger screw": {
+  "error": null,
+  "false_mm": 0,
+  "missing_mm": 0,
+  "rules": []
+ },
+ "Ball in ring": {
+  "error": null,
+  "false_mm": 0,
+  "missing_mm": 0,
+  "rules": []
+ },
+ "Bent sheet": {
+  "error": null,
+  "false_mm": 0,
+  "missing_mm": 0,
+  "rules": []
+ },
+ "Bottle and screw cap": {
+  "error": null,
+  "false_mm": 0,
+  "missing_mm": 0,
+  "rules": []
+ },
+ "Bracket": {
+  "error": null,
+  "false_mm": 0,
+  "missing_mm": 0,
+  "rules": []
+ },
+ "Cat gear case": {
+  "error": null,
+  "false_mm": 0,
+  "missing_mm": 0,
+  "rules": []
+ },
+ "Coil spring": {
+  "error": null,
+  "false_mm": 0,
+  "missing_mm": 0,
+  "rules": []
+ },
+ "Ergonomic grip": {
+  "error": null,
+  "false_mm": 0,
+  "missing_mm": 0,
+  "rules": []
+ },
+ "Flush assembly": {
+  "error": null,
+  "false_mm": 0,
+  "missing_mm": 0,
+  "rules": []
+ },
+ "Gear pair on base": {
+  "error": null,
+  "false_mm": 0,
+  "missing_mm": 0,
+  "rules": []
+ },
+ "Grooved block": {
+  "error": null,
+  "false_mm": 0,
+  "missing_mm": 0,
+  "rules": []
+ },
+ "Heat sink": {
+  "error": null,
+  "false_mm": 0,
+  "missing_mm": 0,
+  "rules": []
+ },
+ "Hex bolt": {
+  "error": null,
+  "false_mm": 0,
+  "missing_mm": 0,
+  "rules": []
+ },
+ "Hex nut": {
+  "error": null,
+  "false_mm": 0,
+  "missing_mm": 0,
+  "rules": []
+ },
+ "Hose barb": {
+  "error": null,
+  "false_mm": 0,
+  "missing_mm": 0,
+  "rules": []
+ },
+ "Long rod": {
+  "error": null,
+  "false_mm": 0,
+  "missing_mm": 0,
+  "rules": []
+ },
+ "Low-angle facets": {
+  "error": null,
+  "false_mm": 0,
+  "missing_mm": 349.1,
+  "rules": []
+ },
+ "Mouse skull": {
+  "error": null,
+  "false_mm": 0,
+  "missing_mm": 0,
+  "rules": [
+   "specks",
+   "specks (shaded)"
+  ]
+ },
+ "Nameplate": {
+  "error": null,
+  "false_mm": 0,
+  "missing_mm": 0,
+  "rules": []
+ },
+ "Night light cover": {
+  "error": null,
+  "false_mm": 0,
+  "missing_mm": 0,
+  "rules": []
+ },
+ "Organic blob": {
+  "error": null,
+  "false_mm": 0,
+  "missing_mm": 0,
+  "rules": []
+ },
+ "Overlapping assembly": {
+  "error": null,
+  "false_mm": 0,
+  "missing_mm": 106.0,
+  "rules": []
+ },
+ "Perforated plate": {
+  "error": null,
+  "false_mm": 0,
+  "missing_mm": 0,
+  "rules": []
+ },
+ "Planetary set bolts": {
+  "error": null,
+  "false_mm": 0,
+  "missing_mm": 0,
+  "rules": []
+ },
+ "Rose vase": {
+  "error": null,
+  "false_mm": 0,
+  "missing_mm": 0,
+  "rules": []
+ },
+ "Shallow steps": {
+  "error": null,
+  "false_mm": 0,
+  "missing_mm": 0,
+  "rules": []
+ },
+ "Simulated scan": {
+  "error": null,
+  "false_mm": 0,
+  "missing_mm": 0,
+  "rules": [
+   "specks",
+   "specks (shaded)"
+  ]
+ },
+ "Statue, rough scan": {
+  "error": null,
+  "false_mm": 0,
+  "missing_mm": 0,
+  "rules": [
+   "specks",
+   "specks (shaded)"
+  ]
+ },
+ "Toy gearbox": {
+  "error": null,
+  "false_mm": 0,
+  "missing_mm": 0,
+  "rules": []
+ },
+ "Vented enclosure": {
+  "error": null,
+  "false_mm": 0,
+  "missing_mm": 0,
+  "rules": []
+ }
+}
