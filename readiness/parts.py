@@ -156,6 +156,15 @@ def overlapping_assembly():
                 Manifold.sphere(9, 96).translate((0, 0, 42)))
 
 
+def slanted_assembly():
+    """Overlapping bodies that meet at odd angles and along curves."""
+    pipe = _rod(7, 60, n=128)
+    branch = _rod(4.5, 40, (0, 0, 20), n=128).rotate((38, 0, 25)).translate((0, 0, -4))
+    ring = CrossSection.circle(2.2, 48).translate((8, 0)).revolve(128).rotate((12, 0, 0)).translate((0, 0, -16))
+    cone = _rod(14, 14, (0, 0, -30), n=128, r2=8)
+    return _stl(pipe, branch, ring, cone, Manifold.sphere(9, 128).translate((0, 0, 29)))
+
+
 def flush_assembly():
     """Two blocks side by side with level faces, and a lid resting on them."""
     return _stl(_box(30, 40, 20, (-15, 0, 0)), _box(30, 40, 20, (15, 0, 0)), _box(50, 30, 4, (0, 0, 12)))
@@ -303,6 +312,7 @@ MADE = [
     Part("Vented enclosure", "Thin walls", "made", enclosure),
     Part("Nameplate", "Tiny text", "made", nameplate),
     Part("Overlapping assembly", "Bodies pushed into each other", "made", overlapping_assembly),
+    Part("Slanted assembly", "Bodies crossing at odd angles", "made", slanted_assembly),
     Part("Flush assembly", "Bodies resting against each other", "made", flush_assembly),
     Part("Gear pair on base", "Assembly, gear teeth", "made", gearbox),
     Part("Organic blob", "Organic shape", "made", organic_blob, min_step=5e-3),
