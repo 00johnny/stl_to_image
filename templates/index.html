@@ -66,6 +66,26 @@
     #error { background: var(--bad-soft); color: var(--bad); border: 1px solid currentColor; border-radius: 6px; padding: 10px 14px; margin: 0 auto 16px; max-width: 640px; }
     #notes { background: var(--look-soft); border-radius: 6px; padding: 10px 14px; margin: 0 auto 16px; max-width: 760px; }
 
+    /* Part numbers */
+    #number-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; max-width: 1240px; margin: 0 auto 16px; }
+    #number-bar p { color: var(--muted); }
+    #number-mode[aria-pressed=true] { background: var(--accent); border-color: var(--accent); color: #fff; }
+    #sheets.numbering .sheet { cursor: crosshair; }
+    .handle { position: absolute; border: 1.5px solid var(--accent); border-radius: 4px; background: rgb(31 78 140 / .1); cursor: grab; touch-action: none; padding: 0; }
+    .handle:hover, .handle.moving { background: rgb(31 78 140 / .25); }
+    .handle.moving { cursor: grabbing; }
+    .sheet svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+    .sheet svg line { stroke: var(--accent); stroke-width: 2; vector-effect: non-scaling-stroke; }
+    .spot { position: absolute; width: 10px; height: 10px; margin: -5px 0 0 -5px; border-radius: 50%; background: var(--accent); pointer-events: none; }
+    #number-form { position: absolute; z-index: 3; width: 230px; background: #fff; border: 1px solid #b4bdc7; border-radius: 8px; padding: 12px; box-shadow: 0 6px 20px rgb(20 30 45 / .25); display: grid; gap: 8px; }
+    #number-form label { font-weight: 600; }
+    #number-form .row { display: flex; gap: 8px; }
+    #number-form .problem { color: var(--bad); font-size: 13px; }
+    #number-form .primary { padding: 7px 14px; }
+    #parts { display: grid; gap: 6px; margin-bottom: 8px; }
+    #parts li { display: grid; grid-template-columns: 44px 1fr auto; gap: 6px; align-items: center; }
+    #parts { list-style: none; }
+
     /* Checks */
     #verdict { padding: 11px 13px; border-radius: 6px; background: #f2f4f7; font-weight: 600; }
     #verdict.pass { background: #e6f3eb; color: var(--good); }
@@ -227,7 +247,23 @@
     <div id="error" role="alert" hidden></div>
     <div id="notes" hidden></div>
     <div id="empty"><div class="paper"></div><p>Your sheets appear here as they would be filed.</p></div>
+    <div id="number-bar" hidden>
+      <button type="button" class="btn" id="number-mode" aria-pressed="false">Add part numbers</button>
+      <p id="number-hint"></p>
+    </div>
     <div id="sheets"></div>
+    <form id="number-form" hidden novalidate>
+      <label for="number-text">Number</label>
+      <input type="text" id="number-text" maxlength="6" inputmode="numeric" autocomplete="off" />
+      <label for="number-name">What is it? <span class="hint">optional</span></label>
+      <input type="text" id="number-name" maxlength="60" autocomplete="off" placeholder="mounting hole" />
+      <p class="problem" role="alert" hidden></p>
+      <div class="row">
+        <button type="submit" class="btn primary">Add</button>
+        <button type="button" class="btn" id="number-cancel">Cancel</button>
+        <button type="button" class="btn" id="number-remove">Remove</button>
+      </div>
+    </form>
   </main>
 
   <section class="side right" aria-label="Checks and downloads">
@@ -252,9 +288,15 @@
           <li id="own-front"></li>
           <li data-for="design">The file holds only what you want to patent. Everything in it is drawn as part of the design.</li>
           <li data-for="utility">Every feature named in your claims can be seen in a figure. Inside parts may need a section view, which this app doesn't draw.</li>
-          <li data-for="utility">Part numbers with lead lines still have to be added, matching your description. Download the SVG to add them.</li>
+          <li data-for="utility">Every part your description mentions has a number, and every number is explained in it.</li>
           <li>A patent attorney or illustrator has looked the sheets over. These checks are the app's own, not the patent office's.</li>
         </ul>
+      </div>
+      <div id="parts-box" hidden>
+        <h2>Part numbers</h2>
+        <ul id="parts"></ul>
+        <button type="button" class="btn" id="copy-parts">Copy list</button>
+        <p class="hint">Use the same numbers and names in your written description.</p>
       </div>
       <div id="descriptions-box">
         <h2>Figure descriptions</h2>
@@ -275,6 +317,10 @@
     return el;
   };
   const show = (el, text) => { el.textContent = text || ''; el.hidden = !text; };
+
+  // Part numbers: { number, figure, at, offset }, as the server takes them. `at` is a spot on the
+  // part itself, so a number stays with its part when the part is turned or the angle changes.
+  let numbers = [], names = {};
 
   // ── Settings ──────────────────────────────────────────────────────────────
   const tuning = [...$('tuning').querySelectorAll('input, select')];
@@ -301,6 +347,7 @@
       crease_angle_deg: Number($('crease_angle_deg').value),
       line_width_outline: outline, line_width_detail: detail,
       smoothing: $('smoothing').value,
+      part_numbers: picked('patent_type') === 'utility' ? numbers.map(n => ({ ...n })) : [],
     };
   }
 
@@ -360,6 +407,7 @@
     const kb = file.size / 1024;
     $('file-info').textContent = (kb < 1000 ? Math.ceil(kb) + ' KB' : (kb / 1024).toFixed(1) + ' MB') + ', click to change';
     $('drop-zone').classList.add('has-file');
+    loadNumbers();
     redraw(true);
   }
   $('drop-zone').addEventListener('click', () => $('file-input').click());
@@ -368,7 +416,7 @@
     setFile(e.target.files[0]);
     e.target.value = '';            // so the same file can be picked again after it is re-exported
   });
-  document.addEventListener('dragover', e => { e.preventDefault(); $('drop-zone').classList.add('dragover'); });
+  document.addEventListener('dragover', e => { e.preventDefault(); if (e.dataTransfer.types.includes('Files')) $('drop-zone').classList.add('dragover'); });
   document.addEventListener('dragleave', e => { if (!e.relatedTarget) $('drop-zone').classList.remove('dragover'); });
   document.addEventListener('drop', e => {
     e.preventDefault();
@@ -386,7 +434,7 @@
     try { resp = await fetch(url, options); }
     catch { throw new Error('The app is not answering. Check that it is still running.'); }
     const body = await resp.json().catch(() => ({}));
-    if (!resp.ok) throw new Error(body.error || `The app reported an error (${resp.status}).`);
+    if (!resp.ok) throw Object.assign(new Error(body.error || `The app reported an error (${resp.status}).`), { status: resp.status });
     return body;
   }
 
@@ -405,18 +453,18 @@
       wanted = null;
       checkRun++;                   // stops the checks of the drawing being replaced
       show($('error'));
-      show($('status'), 'Drawing…');
-      $('sheets').classList.add('old');
       try {
-        const answer = await getJson('/api/drawings', { method: 'POST', body: formFor(job) });
+        const answer = await renumbered(job) ?? await drawAnew(job);
         shown = { ...job, id: answer.id };
-        if (!wanted) showDrawing(answer);
+        if (!wanted) await showDrawing(answer);
       } catch (err) {
         if (wanted) continue;
         shown = null;
         $('sheets').replaceChildren();
         $('empty').hidden = false;
         $('results').hidden = true;
+        $('number-bar').hidden = true;
+        closeForm();
         $('found').replaceChildren();
         $('passed').hidden = true;
         show($('notes'));
@@ -428,6 +476,22 @@
     $('sheets').classList.remove('old');
   }
 
+  function drawAnew(job) {
+    show($('status'), 'Drawing…');
+    $('sheets').classList.add('old');
+    return getJson('/api/drawings', { method: 'POST', body: formFor(job) });
+  }
+
+  const postJson = (url, body) => getJson(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+
+  // If only the part numbers changed, the figures need not be drawn again.
+  async function renumbered(job) {
+    const rest = ({ part_numbers, ...others }) => JSON.stringify(others);
+    if (!shown || shown.file !== job.file || rest(shown.params) !== rest(job.params)) return null;
+    try { return await postJson(`/api/drawings/${shown.id}/numbers`, { part_numbers: job.params.part_numbers }); }
+    catch (err) { if (err.status === 404) return null; throw err; }
+  }
+
   function formFor(job, extra) {
     const data = new FormData();
     data.append('stl_file', job.file);
@@ -435,13 +499,16 @@
     return data;
   }
 
-  function showDrawing(answer) {
+  async function showDrawing(answer) {
+    const pictures = answer.sheets.map((src, i) => make('img', { src, alt: `Sheet ${i + 1} of ${answer.sheets.length}` }));
+    await Promise.all(pictures.map(p => p.decode().catch(() => {})));      // no flicker when they are swapped
     $('empty').hidden = true;
     $('results').hidden = false;
     $('sheets').classList.toggle('one', answer.sheets.length === 1);
-    $('sheets').replaceChildren(...answer.sheets.map((src, i) => make('a',
-      { className: 'sheet', href: `/api/drawings/${answer.id}/sheets.pdf#page=${i + 1}`, target: '_blank', title: 'Open the PDF' },
-      make('img', { src, alt: `Sheet ${i + 1} of ${answer.sheets.length}` }))));
+    pdfOf = i => `/api/drawings/${answer.id}/sheets.pdf#page=${i + 1}`;
+    $('sheets').replaceChildren(...pictures.map(p => make('a', { className: 'sheet', target: '_blank' }, p)));
+    placed = answer.numbers;
+    showNumbers();
     show($('notes'), answer.notes.join(' '));
     $('descriptions').textContent = answer.descriptions.join('\n');
     $('descriptions-box').hidden = !answer.descriptions.length;
@@ -457,7 +524,7 @@
     $('verdict').textContent = text;
   }
 
-  async function runChecks({ id, steps }) {
+  async function runChecks({ id, steps }) {      // quick after a part number moved: the server remembers the rest
     const run = ++checkRun, results = new Map(), queue = [...steps];
     let done = 0, trouble = null;
     $('found').replaceChildren();
@@ -528,17 +595,233 @@
     document.querySelector('.mark')?.scrollIntoView({ block: 'center' });
   }
 
-  // ── Copy and download ─────────────────────────────────────────────────────
-  $('copy').addEventListener('click', async () => {
+  // ── Part numbers ──────────────────────────────────────────────────────────
+  const SHEET_MM = [215.9, 279.4];
+  let placed = [];                  // where the server put each number: { index, sheet, tip, box }, as shares of the sheet
+  let pdfOf = () => '#';
+  let editing = null;               // the open form: { index } of a number, or { spot }, a promise for a new one
+  const storeKey = () => `part-numbers:${file.name}:${file.size}`;
+  const numbering = () => $('number-mode').getAttribute('aria-pressed') === 'true' && !$('number-bar').hidden;
+
+  function loadNumbers() {
+    closeForm();
+    let kept = null;
+    try { kept = JSON.parse(localStorage.getItem(storeKey())); } catch {}
+    numbers = Array.isArray(kept?.numbers) ? kept.numbers : [];
+    names = kept?.names ?? {};
+  }
+
+  function numbersChanged() {
     try {
-      await navigator.clipboard.writeText($('descriptions').textContent);
-      $('copy').textContent = 'Copied';
-    } catch {                       // no clipboard access: select it for Ctrl+C
-      getSelection().selectAllChildren($('descriptions'));
-      $('copy').textContent = 'Selected, press Ctrl+C';
-    }
-    setTimeout(() => { $('copy').textContent = 'Copy text'; }, 2000);
+      if (numbers.length) localStorage.setItem(storeKey(), JSON.stringify({ numbers, names }));
+      else localStorage.removeItem(storeKey());
+    } catch {}                      // storage may be full or off: the numbers then last until the page closes
+    listParts();
+    redraw();
+  }
+
+  function showNumbers() {
+    $('number-bar').hidden = shown.params.patent_type !== 'utility';
+    const on = numbering();
+    $('sheets').classList.toggle('numbering', on);
+    $('number-mode').textContent = on ? 'Done' : numbers.length ? 'Edit part numbers' : 'Add part numbers';
+    $('number-hint').textContent = on ? 'Click a spot on the part to number it. Drag a number to move it, or click it to change it.'
+      : numbers.length ? '' : 'Your description refers to each part by its number.';
+    document.querySelectorAll('.handle').forEach(h => h.remove());
+    document.querySelectorAll('.sheet').forEach((sheet, i) => {
+      if (on) { sheet.removeAttribute('href'); sheet.title = ''; }      // no link, so a click can place a number
+      else { sheet.href = pdfOf(i); sheet.title = 'Open the PDF'; }
+    });
+    if (on) placed.forEach(addHandle);
+    if (!on) closeForm();
+    listParts();
+  }
+  $('number-mode').addEventListener('click', () => {
+    $('number-mode').setAttribute('aria-pressed', String(!numbering()));
+    showNumbers();
   });
+
+  $('sheets').addEventListener('dragstart', e => { if (numbering()) e.preventDefault(); });     // not the picture itself
+
+  const share = (sheet, e) => {
+    const r = sheet.getBoundingClientRect();
+    return [(e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height];
+  };
+
+  function addHandle({ index, sheet: number, tip, box }) {
+    const sheet = document.querySelectorAll('.sheet')[number], pad = 0.004;
+    const h = make('button', { type: 'button', className: 'handle', ariaLabel: `Part number ${numbers[index]?.number}: click to change, arrow keys to move` });
+    const put = (dx, dy) => Object.assign(h.style, { left: (box[0] + dx - pad) * 100 + '%', top: (box[1] + dy - pad) * 100 + '%',
+      width: (box[2] + 2 * pad) * 100 + '%', height: (box[3] + 2 * pad) * 100 + '%' });
+    put(0, 0);
+    const move = (dx, dy) => {
+      const n = numbers[index];
+      numbers[index] = { ...n, offset: [n.offset[0] + dx * SHEET_MM[0], n.offset[1] - dy * SHEET_MM[1]] };
+      numbersChanged();
+    };
+    let start = null, guide = null;
+    const stop = () => { start = null; guide?.remove(); guide = null; h.classList.remove('moving'); };
+    h.addEventListener('pointerdown', e => { if (e.button) return; start = share(sheet, e); h.setPointerCapture(e.pointerId); });
+    h.addEventListener('pointermove', e => {
+      if (!start) return;
+      const [x, y] = share(sheet, e), dx = x - start[0], dy = y - start[1];
+      if (!guide && Math.hypot(dx, dy) < 0.006) return;
+      if (!guide) {
+        closeForm();
+        guide = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+        guide.setAttribute('viewBox', '0 0 1 1');
+        guide.setAttribute('preserveAspectRatio', 'none');
+        guide.append(document.createElementNS('http://www.w3.org/2000/svg', 'line'));
+        sheet.append(guide);
+        h.classList.add('moving');
+      }
+      const ends = { x1: tip[0], y1: tip[1], x2: box[0] + box[2] / 2 + dx, y2: box[1] + box[3] / 2 + dy };
+      for (const k in ends) guide.firstChild.setAttribute(k, ends[k]);
+      put(dx, dy);
+    });
+    h.addEventListener('pointerup', e => {
+      if (!start) return;
+      const [x, y] = share(sheet, e), dx = x - start[0], dy = y - start[1], moved = !!guide;
+      stop();
+      if (moved) { h.dataset.moved = '1'; move(dx, dy); }
+    });
+    h.addEventListener('pointercancel', () => { stop(); put(0, 0); });
+    h.addEventListener('click', e => {
+      e.stopPropagation();
+      e.preventDefault();
+      if (h.dataset.moved) return void delete h.dataset.moved;
+      openForm({ index }, sheet, box[0] + box[2] / 2, box[1] + box[3]);
+    });
+    h.addEventListener('keydown', e => {
+      const step = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
+      if (!step) return;
+      e.preventDefault();
+      refocus = index;
+      move(step[0] * 2 / SHEET_MM[0], step[1] * 2 / SHEET_MM[1]);
+    });
+    sheet.append(h);
+    if (refocus === index) { h.focus({ preventScroll: true }); refocus = null; }
+  }
+  let refocus = null;               // the number being moved by keyboard keeps the focus
+
+  $('sheets').addEventListener('click', e => {
+    const sheet = e.target.closest('.sheet');
+    if (!sheet || !numbering()) return;
+    e.preventDefault();
+    const [x, y] = share(sheet, e), sheetNumber = [...document.querySelectorAll('.sheet')].indexOf(sheet);
+    const ask = async () => {
+      await working;                // the sheet on screen and the server have to agree on what is there
+      return postJson(`/api/drawings/${shown.id}/spot`, { sheet: sheetNumber, x, y, number: nextNumber(), part_numbers: numbers });
+    };
+    const spot = ask();
+    openForm({ spot }, sheet, x, y);
+    const mine = editing;
+    spot.catch(err => { if (editing === mine) problem(err.message); });
+  });
+
+  // Even numbers from 10 are the custom: they leave room for a part added later.
+  const nextNumber = () => {
+    const top = Math.max(8, ...numbers.map(n => parseInt(n.number, 10)));
+    return String(top + 2 - top % 2);
+  };
+  const problem = text => show($('number-form').querySelector('.problem'), text);
+
+  function openForm(what, sheet, x, y) {
+    closeForm();
+    editing = what;
+    const old = what.index === undefined ? null : numbers[what.index], form = $('number-form');
+    $('number-text').value = old ? old.number : nextNumber();
+    $('number-name').value = old ? names[old.number] ?? '' : '';
+    form.querySelector('[type=submit]').textContent = old ? 'Save' : 'Add';
+    $('number-remove').hidden = !old;
+    problem('');
+    if (!old) {
+      const dot = make('span', { className: 'spot' });
+      dot.style.left = x * 100 + '%';
+      dot.style.top = y * 100 + '%';
+      sheet.append(dot);
+    }
+    form.hidden = false;
+    const main = document.querySelector('main'), m = main.getBoundingClientRect(), r = sheet.getBoundingClientRect();
+    form.style.left = Math.max(8, Math.min(r.left - m.left + x * r.width + 14, main.clientWidth - form.offsetWidth - 8)) + 'px';
+    form.style.top = r.top - m.top + main.scrollTop + y * r.height + 14 + 'px';
+    $('number-text').focus();
+    $('number-text').select();
+    form.scrollIntoView({ block: 'nearest' });
+  }
+
+  function closeForm() {
+    editing = null;
+    $('number-form').hidden = true;
+    document.querySelectorAll('.spot').forEach(s => s.remove());
+  }
+  $('number-cancel').addEventListener('click', closeForm);
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') closeForm(); });
+  // Typing a number that is in use brings up its name: the same part has the same number in every figure.
+  $('number-text').addEventListener('input', () => {
+    const known = names[$('number-text').value.trim()];
+    if (known) $('number-name').value = known;
+  });
+
+  $('number-form').addEventListener('submit', async e => {
+    e.preventDefault();
+    const mine = editing, number = $('number-text').value.trim(), name = $('number-name').value.trim();
+    if (!mine) return;
+    if (!/^[0-9]{1,4}[A-Za-z]?'?$/.test(number)) return problem('Use up to four digits, with a letter after them if you like, such as 12 or 12a.');
+    try {
+      if (mine.spot) {
+        const spot = await mine.spot;
+        if (editing !== mine) return;
+        numbers.push({ ...spot, number });
+      } else numbers[mine.index] = { ...numbers[mine.index], number };
+    } catch (err) { return problem(err.message); }
+    if (name) names[number] = name; else delete names[number];
+    closeForm();
+    numbersChanged();
+  });
+  $('number-remove').addEventListener('click', () => {
+    numbers.splice(editing.index, 1);
+    closeForm();
+    numbersChanged();
+  });
+
+  const used = () => [...new Set(numbers.map(n => n.number))].sort((a, b) => a.localeCompare(b, 'en', { numeric: true }));
+
+  function listParts() {
+    $('parts-box').hidden = !used().length || shown?.params.patent_type !== 'utility';
+    $('parts').replaceChildren(...used().map(number => {
+      const name = make('input', { type: 'text', value: names[number] ?? '', maxLength: 60, placeholder: 'What is it?', ariaLabel: `Name of part ${number}` });
+      name.addEventListener('change', () => {
+        if (name.value.trim()) names[number] = name.value.trim(); else delete names[number];
+        try { localStorage.setItem(storeKey(), JSON.stringify({ numbers, names })); } catch {}
+      });
+      const remove = make('button', { type: 'button', className: 'link', textContent: 'Remove', ariaLabel: `Remove part number ${number} from every figure` });
+      remove.addEventListener('click', () => {
+        closeForm();
+        numbers = numbers.filter(n => n.number !== number);
+        delete names[number];
+        numbersChanged();
+      });
+      return make('li', {}, make('strong', { textContent: number }), name, remove);
+    }));
+  }
+
+  // ── Copy and download ─────────────────────────────────────────────────────
+  async function copyText(btn, text, fallback) {
+    const label = btn.textContent;
+    try {
+      await navigator.clipboard.writeText(text);
+      btn.textContent = 'Copied';
+    } catch {                       // no clipboard access
+      if (fallback) getSelection().selectAllChildren(fallback);
+      btn.textContent = fallback ? 'Selected, press Ctrl+C' : 'Copying is blocked in this browser';
+    }
+    btn.disabled = true;
+    setTimeout(() => { btn.textContent = label; btn.disabled = false; }, 2000);
+  }
+  $('copy').addEventListener('click', () => copyText($('copy'), $('descriptions').textContent, $('descriptions')));
+  $('copy-parts').addEventListener('click', () =>
+    copyText($('copy-parts'), used().map(n => `${n}  ${names[n] ?? ''}`.trim()).join('\n')));
 
   document.querySelectorAll('.downloads .btn').forEach(btn => btn.addEventListener('click', async () => {
     const label = btn.textContent, fmt = btn.dataset.fmt;

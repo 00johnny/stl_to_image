@@ -10,8 +10,10 @@ those checks, and the one for specks, use limits of our own (see README).
 
 from __future__ import annotations
 
+import functools
 import io
 import re
+import threading
 from dataclasses import dataclass
 
 import numpy as np
@@ -48,6 +50,17 @@ RULES = [
 ]
 
 
+PDFIUM = threading.RLock()     # pdfium can only be used by one thread at a time
+
+
+def _alone(f):
+    @functools.wraps(f)
+    def inner(*a, **kw):
+        with PDFIUM:
+            return f(*a, **kw)
+    return inner
+
+
 @dataclass
 class Rule:
     key: str
@@ -55,6 +68,7 @@ class Rule:
     detail: str
 
 
+@_alone
 def _render(page, dpi):
     """Pure black/white rendering: True where there is ink."""
     img = page.render(scale=dpi / 72.0, no_smoothtext=True, no_smoothpath=True, no_smoothimage=True)
@@ -62,6 +76,7 @@ def _render(page, dpi):
     return a.min(axis=2) < 128, bool(((a > 8) & (a < 247)).any() or (np.ptp(a.astype(int), axis=2) > 8).any())
 
 
+@_alone
 def _words(page):
     """Runs of text on the page with their boxes in mm from the top left."""
     tp = page.get_textpage()
@@ -90,6 +105,7 @@ def _words(page):
     return words
 
 
+@_alone
 def _stroke_widths(page):
     """Widths in points of every line drawn on the page."""
     import ctypes
@@ -115,15 +131,17 @@ def check_pdf(data: bytes, single=False, names=None) -> list[Rule]:
     """`single`: the file holds one view, not the standard set, so the rules about sets are left out.
     Its label may be missing: a lone view is not numbered, 1.84(u)(1).
     `names`: the views in order, if the set is another one than the standard 7 or 8."""
-    doc = pdfium.PdfDocument(data)
+    with PDFIUM:
+        pages = list(pdfium.PdfDocument(data))
     px = DPI / MM
     out, views = [], []
     sizes, margin_bad, sheet_bad, gaps, stray = [], [], [], [], []
     grey, blobs, heights, widths, labels = False, 0.0, [], [], []
 
-    for i, page in enumerate(doc):
+    for i, page in enumerate(pages):
         n = i + 1
-        w, h = page.get_width() / 72 * MM, page.get_height() / 72 * MM
+        with PDFIUM:
+            w, h = page.get_width() / 72 * MM, page.get_height() / 72 * MM
         sizes.append(next((k for k, s in SIZES.items() if abs(w - s[0]) < 1 and abs(h - s[1]) < 1), f"{w:.0f}x{h:.0f} mm"))
         ink, g = _render(page, DPI)
         grey |= g
@@ -145,7 +163,7 @@ def check_pdf(data: bytes, single=False, names=None) -> list[Rule]:
         stray += [t["text"] for t in words if t not in figs and t not in nums]
         labels += [int(re.search(r"\d+", t["text"]).group()) for t in figs]
         heights += [t["digit"] for t in figs + nums]
-        want = f"{n}/{len(doc)}"
+        want = f"{n}/{len(pages)}"
         good = [t for t in nums if t["text"].replace(" ", "") == want and t["y0"] >= MARGINS["top"] - 0.1
                 and t["y0"] < 45 and t["x0"] > w * 0.35]
         if not good:
@@ -206,6 +224,24 @@ def check_pdf(data: bytes, single=False, names=None) -> list[Rule]:
     loose = _loose_fonts(data)
     r("fonts", not loose and not stray, "; ".join([f"font not embedded: {f}" for f in loose] + [f"text: {s}" for s in stray]))
     return out
+
+
+def small_numbers(data: bytes, numbers) -> str:
+    """Reads the part numbers back from the finished sheets. Says what is wrong, if anything:
+    each has to be there, as text, with digits of at least 3.2 mm (p)(3)."""
+    with PDFIUM:
+        words = [t for page in pdfium.PdfDocument(data) for t in _words(page)]
+    left = list(numbers)
+    low = []
+    for t in words:
+        # What stands on the same level, such as two numbers or a number and a label, is read as one text.
+        for one in re.sub(r"FIG\. ?\d+[A-Z]?|\d+ ?/ ?\d+", " ", t["text"]).split():
+            if one in left:
+                left.remove(one)
+                low.append(t["digit"])
+    if left:
+        return "Not found on the sheets: " + ", ".join(left)
+    return "" if min(low, default=TEXT_MM) >= TEXT_MM else f"Digits are {min(low):.1f} mm high, and 3.2 mm is the least allowed."
 
 
 def _specks(ink, px):

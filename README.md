@@ -47,7 +47,13 @@ whenever a setting changes. Choose what you are filing first:
 | Starts with | every side, 8 figures, shading lines on | perspective, front, right side and top, shading off |
 | Figure descriptions | "... showing the new design" | "... view of the part of FIG. 1" |
 | Checks | lines, sheet rules, and whether the views explain the shape | lines and sheet rules |
-| Still to do by hand | review by an attorney or illustrator | the same, plus part numbers with lead lines, and any section, exploded or enlarged views |
+| Still to do by hand | review by an attorney or illustrator | the same, plus any section, exploded or enlarged views |
+
+For a utility patent, **Add part numbers** lets you click a spot on the part and type its
+number. The app finds a free place for it and draws the lead line; drag a number to move
+it. Numbers belong to the spot on the part, so they stay put when you turn it. They are in
+the PDF, SVG and PNG, are kept in the browser for the next time you open the same file, and
+the page lists them with their names to copy into the description.
 
 On the command line shading is always off unless asked for. The script finds Python 3.9+, creates the
 virtual environment, installs the dependencies and starts the app. Later runs
@@ -81,6 +87,7 @@ shading or the light direction, are for the command line or the `params` of `/ap
 | `hlr_resolution` | Depth-buffer size used for the visibility test. Raise (up to 6000) for very fine detail. |
 | `line_width_outline` / `line_width_detail` | Weight in points of the outside outline and of every edge inside it. Inside edges get thinner on their own where they are packed closely, such as small lettering. |
 | `patent_type` | `design` or `utility`: the wording of the figure descriptions and which checks run. |
+| `part_numbers` | Numbers with lead lines: `number`, `figure`, `at` and `offset` for each. See `PartNumber` in `patent_drawing.py`. |
 | `view_set` | `all` sides, or `main` for perspective, front, right side and top only. |
 | `rear_perspective` | Adds FIG. 8, the view from the opposite corner. On by default. |
 | `smoothing` | `auto` smooths only surfaces that are rough like a scan, `on` always, `off` never. |
