@@ -6,15 +6,18 @@ import hashlib
 import io
 import json
 import os
+import threading
+import uuid
 from collections import OrderedDict
 
 from dotenv import load_dotenv
-from flask import Flask, jsonify, render_template, request, send_file
+from flask import Flask, abort, jsonify, render_template, request, send_file
 from flask_cors import CORS
 
 load_dotenv()
 
-from patent_drawing import DrawingParams, generate, prepare_mesh
+import drawing_checks
+from patent_drawing import DrawingParams, draw_sheets, figure_descriptions, generate, prepare_mesh
 
 app = Flask(__name__)
 CORS(app, expose_headers=["X-Filename", "X-Notes"])
@@ -30,6 +33,7 @@ FLOAT_FIELDS = {
 }
 INT_FIELDS = {"output_dpi", "hlr_resolution", "views_per_sheet"}
 BOOL_FIELDS = {"show_figure_label", "rear_perspective"}
+TEXT_FIELDS = {"figure_label": 40, "sheet_title": 60, "sheet_id": 60}      # longest allowed
 CHOICE_FIELDS = {
     "view_mode": {"single", "standard"},
     "output_format": {"png", "svg", "pdf"},
@@ -79,8 +83,8 @@ def _clean_params(raw: dict) -> dict:
                 v = str(v).lower()
                 if v not in CHOICE_FIELDS[k]:
                     continue
-            elif k == "figure_label":
-                v = str(v)[:40]
+            elif k in TEXT_FIELDS:
+                v = " ".join("".join(c if c.isprintable() else " " for c in str(v)).split())[:TEXT_FIELDS[k]]
             else:
                 continue
         except (ValueError, TypeError):
@@ -97,6 +101,36 @@ def index():
     return render_template("index.html")
 
 
+def _read_request():
+    """The uploaded STL and its settings. Raises ValueError with a message for the user."""
+    if "stl_file" not in request.files:
+        raise ValueError("No STL file provided. Send file as 'stl_file'.")
+    stl_file = request.files["stl_file"]
+    if not (stl_file.filename or "").lower().endswith(".stl"):
+        raise ValueError("File must be an STL file (.stl extension required).")
+    stl_bytes = stl_file.read()
+    if len(stl_bytes) == 0:
+        raise ValueError("Uploaded file is empty.")
+    try:
+        raw = json.loads(request.form.get("params", "{}"))
+        if not isinstance(raw, dict):
+            raise ValueError("params must be a JSON object")
+    except ValueError as e:
+        raise ValueError(f"Invalid params JSON: {e}") from e
+    return stl_bytes, DrawingParams.from_dict(_clean_params(raw))
+
+
+def _answer(work):
+    """Runs `work`, turning what goes wrong into a JSON error."""
+    try:
+        return work()
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+    except Exception as e:
+        app.logger.exception("Error generating patent drawing")
+        return jsonify({"error": f"Failed to generate drawing: {e}"}), 500
+
+
 @app.route("/api/generate", methods=["POST"])
 def generate_route():
     """
@@ -108,41 +142,79 @@ def generate_route():
     Returns the drawing. Standard view set: png = preview sheet, pdf = USPTO-size
     sheets, svg = zip with one SVG per figure.
     """
-    if "stl_file" not in request.files:
-        return jsonify({"error": "No STL file provided. Send file as 'stl_file'."}), 400
+    def work():
+        stl_bytes, params = _read_request()
+        with _DRAWING:
+            prep = _prepared(stl_bytes, params)
+            data, mimetype, filename = generate(stl_bytes, params, prep=prep)
+        resp = send_file(io.BytesIO(data), mimetype=mimetype, as_attachment=False, download_name=filename)
+        resp.headers["X-Filename"] = filename
+        resp.headers["X-Notes"] = json.dumps(prep.notes)      # what was done to a rough surface, if anything
+        return resp
+    return _answer(work)
 
-    stl_file = request.files["stl_file"]
-    if not (stl_file.filename or "").lower().endswith(".stl"):
-        return jsonify({"error": "File must be an STL file (.stl extension required)."}), 400
 
-    stl_bytes = stl_file.read()
-    if len(stl_bytes) == 0:
-        return jsonify({"error": "Uploaded file is empty."}), 400
+# ── The web page: draw the sheets, show them, then check them ────────────────
+#
+# Finished drawings are kept in memory for a while, so that the sheets on screen, the
+# PDF and the checks are all about one and the same file. This needs a single server
+# process; with several, the page may be told that its drawing is gone.
+_DRAWING = threading.Lock()         # matplotlib can only draw one thing at a time
+_DRAWINGS: "OrderedDict[str, drawing_checks.Drawing]" = OrderedDict()
+_DRAWINGS_KEPT = int(os.getenv("DRAWINGS_KEPT", 6))
 
-    params_dict = {}
-    if "params" in request.form:
-        try:
-            params_dict = json.loads(request.form["params"])
-            if not isinstance(params_dict, dict):
-                raise ValueError("params must be a JSON object")
-        except ValueError as e:
-            return jsonify({"error": f"Invalid params JSON: {e}"}), 400
 
-    params = DrawingParams.from_dict(_clean_params(params_dict))
+@app.route("/api/drawings", methods=["POST"])
+def new_drawing():
+    """Takes the same form as /api/generate. Returns the sheets and the checks to ask for."""
+    def work():
+        stl_bytes, params = _read_request()
+        with _DRAWING:
+            prep = _prepared(stl_bytes, params)
+            drawing = drawing_checks.Drawing(stl_bytes, params, prep, draw_sheets(prep, params))
+            key = uuid.uuid4().hex
+            _DRAWINGS[key] = drawing
+            while len(_DRAWINGS) > _DRAWINGS_KEPT:
+                _DRAWINGS.popitem(last=False)
+        return jsonify({
+            "id": key, "notes": prep.notes, "steps": drawing.steps(),
+            "sheets": [f"/api/drawings/{key}/sheets/{i + 1}.png" for i in range(len(drawing.pictures))],
+            "descriptions": figure_descriptions(params) if params.view_mode == "standard" else [],
+        })
+    return _answer(work)
 
-    try:
-        prep = _prepared(stl_bytes, params)
-        data, mimetype, filename = generate(stl_bytes, params, prep=prep)
-    except ValueError as e:
-        return jsonify({"error": str(e)}), 400
-    except Exception as e:
-        app.logger.exception("Error generating patent drawing")
-        return jsonify({"error": f"Failed to generate drawing: {e}"}), 500
 
-    resp = send_file(io.BytesIO(data), mimetype=mimetype, as_attachment=False, download_name=filename)
-    resp.headers["X-Filename"] = filename
-    resp.headers["X-Notes"] = json.dumps(prep.notes)      # what was done to a rough surface, if anything
-    return resp
+def _drawing(key):
+    drawing = _DRAWINGS.get(key)
+    if drawing is None:
+        abort(404)
+    return drawing
+
+
+@app.route("/api/drawings/<key>/sheets/<int:number>.png")
+def drawing_sheet(key, number):
+    pictures = _drawing(key).pictures
+    if not 1 <= number <= len(pictures):
+        abort(404)
+    return send_file(io.BytesIO(pictures[number - 1]), mimetype="image/png", max_age=3600)
+
+
+@app.route("/api/drawings/<key>/sheets.pdf")
+def drawing_pdf(key):
+    return send_file(io.BytesIO(_drawing(key).sheets.pdf), mimetype="application/pdf", download_name="patent_drawings.pdf")
+
+
+@app.route("/api/drawings/<key>/checks/<step>")
+def drawing_check(key, step):
+    drawing = _drawing(key)
+    if step not in drawing.steps():
+        abort(404)
+    return _answer(lambda: jsonify(drawing.check(step)))
+
+
+@app.errorhandler(404)
+def not_found(_e):
+    return jsonify({"error": "This drawing is no longer in memory. Change a setting or drop the file in again to redraw it."}), 404
 
 
 @app.errorhandler(413)

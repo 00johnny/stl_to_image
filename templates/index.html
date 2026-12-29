@@ -5,625 +5,537 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Patent Drawing Converter</title>
   <style>
+    :root {
+      --ink: #1b1f24; --muted: #5c6570; --line: #d5dae0; --panel: #fff; --desk: #e6e9ed;
+      --accent: #1f4e8c; --accent-soft: #e8eff8;
+      --good: #1a6b3f; --look: #8a5300; --look-soft: #fdf4e3; --bad: #b3261e; --bad-soft: #fcedec;
+    }
     *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    [hidden] { display: none !important; }
+    body { font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: var(--ink); background: var(--desk); }
+    button, input, select { font: inherit; color: inherit; }
+    :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
-    body {
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-      background: #f4f4f5;
-      color: #18181b;
-      min-height: 100vh;
+    .app { display: grid; grid-template-columns: 290px minmax(0, 1fr) 320px; height: 100vh; }
+    .side { background: var(--panel); overflow-y: auto; padding: 18px; display: flex; flex-direction: column; gap: 18px; }
+    .side.left { border-right: 1px solid var(--line); }
+    .side.right { border-left: 1px solid var(--line); }
+    h1 { font-size: 16px; }
+    h2 { font-size: 14px; margin-bottom: 8px; }
+    .hint { color: var(--muted); font-size: 12.5px; margin-top: 5px; }
+
+    /* Inputs */
+    #drop-zone { width: 100%; border: 1.5px dashed #9aa5b1; border-radius: 8px; padding: 18px 12px; background: none; cursor: pointer; text-align: center; overflow-wrap: anywhere; }
+    #drop-zone:hover, #drop-zone.dragover { border-color: var(--accent); background: var(--accent-soft); }
+    #drop-zone.has-file { padding: 10px 12px; border-style: solid; border-color: var(--line); text-align: left; }
+    #drop-zone small { display: block; color: var(--muted); }
+    .field > label, .legend { display: flex; justify-content: space-between; font-weight: 600; margin-bottom: 5px; }
+    .field output { font-weight: 400; color: var(--muted); }
+    input[type=text], select { width: 100%; padding: 7px 9px; border: 1px solid #b4bdc7; border-radius: 6px; background: #fff; }
+    input[type=range] { width: 100%; accent-color: var(--accent); }
+    fieldset { border: 0; min-width: 0; }
+    .choice { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; border: 1px solid #b4bdc7; border-radius: 6px; overflow: hidden; }
+    .choice label { position: relative; text-align: center; padding: 7px 4px; cursor: pointer; }
+    .choice label + label { border-left: 1px solid #b4bdc7; }
+    .choice input { position: absolute; opacity: 0; }
+    .choice label:has(:checked) { background: var(--accent); color: #fff; }
+    .choice label:has(:focus-visible) { outline: 2px solid var(--accent); outline-offset: -4px; outline-color: currentColor; }
+    .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    .btn { padding: 7px 12px; border: 1px solid #b4bdc7; border-radius: 6px; background: #fff; cursor: pointer; }
+    .btn:hover { background: #f2f4f7; }
+    .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; padding: 10px 12px; }
+    .btn.primary:hover { background: #183f73; }
+    .btn:disabled { opacity: .5; cursor: default; }
+    .link { background: none; border: 0; color: var(--accent); text-decoration: underline; cursor: pointer; padding: 0; }
+    summary { cursor: pointer; font-weight: 600; }
+    #tuning { border-top: 1px solid var(--line); padding-top: 14px; }
+    #tuning[open] summary { margin-bottom: 12px; }
+    .stack { display: flex; flex-direction: column; gap: 14px; }
+
+    /* Sheets */
+    main { overflow-y: auto; padding: 24px; position: relative; }
+    #empty { height: 100%; display: grid; place-content: center; justify-items: center; text-align: center; color: var(--muted); gap: 14px; }
+    #empty .paper { width: 150px; aspect-ratio: 8.5 / 11; background: #fff; box-shadow: 0 1px 4px rgb(20 30 45 / .25); }
+    #sheets { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(360px, 100%), 1fr)); gap: 24px; max-width: 1240px; margin: 0 auto; transition: opacity .15s; }
+    #sheets.one { max-width: 760px; }
+    #sheets.old { opacity: .4; }
+    .sheet { position: relative; background: #fff; box-shadow: 0 1px 4px rgb(20 30 45 / .25); aspect-ratio: 8.5 / 11; display: block; }
+    .sheet img { width: 100%; height: 100%; display: block; }
+    .mark { position: absolute; width: 26px; height: 26px; margin: -13px 0 0 -13px; border: 2.5px solid var(--bad); border-radius: 50%; pointer-events: none; }
+    #status { position: sticky; top: 0; z-index: 2; width: fit-content; margin: 0 auto 16px; background: var(--ink); color: #fff; padding: 8px 16px; border-radius: 6px; }
+    #error { background: var(--bad-soft); color: var(--bad); border: 1px solid currentColor; border-radius: 6px; padding: 10px 14px; margin: 0 auto 16px; max-width: 640px; }
+    #notes { background: var(--look-soft); border-radius: 6px; padding: 10px 14px; margin: 0 auto 16px; max-width: 760px; }
+
+    /* Checks */
+    #verdict { padding: 11px 13px; border-radius: 6px; background: #f2f4f7; font-weight: 600; }
+    #verdict.pass { background: #e6f3eb; color: var(--good); }
+    #verdict.look { background: var(--look-soft); color: var(--look); }
+    #verdict.fail { background: var(--bad-soft); color: var(--bad); }
+    .checks { list-style: none; }
+    .checks li { display: grid; grid-template-columns: 20px 1fr; gap: 4px; padding: 7px 0; border-bottom: 1px solid #edf0f3; }
+    .checks li::before { font-weight: 700; }
+    .checks .pass::before { content: "✓"; color: var(--good); }
+    .checks .look::before { content: "!"; color: var(--look); padding-left: 4px; }
+    .checks .fail::before { content: "✕"; color: var(--bad); }
+    .checks .skip::before { content: "–"; color: var(--muted); }
+    .checks p { color: var(--muted); font-size: 13px; }
+    #passed { margin-top: 10px; }
+    #passed summary { font-weight: 400; color: var(--muted); }
+    .own { padding-left: 18px; color: var(--muted); font-size: 13px; }
+    .own li { margin-bottom: 5px; }
+    #results { gap: 20px; }
+    #descriptions { font: 13.5px/1.5 Georgia, "Times New Roman", serif; background: #f7f8fa; border-radius: 6px; padding: 10px 12px; white-space: pre-line; margin-bottom: 8px; }
+    .downloads { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    .downloads .primary { grid-column: 1 / -1; }
+
+    @media (max-width: 1100px) {
+      .app { grid-template-columns: 270px minmax(0, 1fr); height: auto; min-height: 100vh; }
+      .side.right { grid-column: 1 / -1; grid-row: 2; border-left: 0; border-top: 1px solid var(--line); }
+      main { overflow: visible; }
     }
-
-    header {
-      background: #fff;
-      border-bottom: 1px solid #e4e4e7;
-      padding: 16px 32px;
-      display: flex;
-      align-items: center;
-      gap: 12px;
+    @media (max-width: 700px) {
+      .app { grid-template-columns: minmax(0, 1fr); min-height: 0; }
+      .side.left { border-right: 0; border-bottom: 1px solid var(--line); }
+      .side.right { grid-row: auto; }
+      main { padding: 16px; }
+      #empty { padding: 32px 0; }
     }
-    header h1 { font-size: 1.2rem; font-weight: 700; letter-spacing: -0.02em; }
-    header span { font-size: 0.8rem; color: #71717a; background: #f4f4f5;
-                  border: 1px solid #e4e4e7; padding: 2px 8px; border-radius: 99px; }
-
-    .layout {
-      display: grid;
-      grid-template-columns: 320px 1fr;
-      gap: 0;
-      height: calc(100vh - 57px);
-    }
-
-    /* ── Sidebar ── */
-    .sidebar {
-      background: #fff;
-      border-right: 1px solid #e4e4e7;
-      overflow-y: auto;
-      padding: 20px;
-      display: flex;
-      flex-direction: column;
-      gap: 20px;
-    }
-
-    .section-title {
-      font-size: 0.7rem;
-      font-weight: 600;
-      letter-spacing: 0.08em;
-      text-transform: uppercase;
-      color: #71717a;
-      margin-bottom: 10px;
-    }
-
-    /* Drop zone */
-    #drop-zone {
-      border: 2px dashed #d4d4d8;
-      border-radius: 10px;
-      padding: 28px 16px;
-      text-align: center;
-      cursor: pointer;
-      transition: border-color 0.15s, background 0.15s;
-    }
-    #drop-zone.dragover { border-color: #2563eb; background: #eff6ff; }
-    #drop-zone.has-file { border-color: #16a34a; background: #f0fdf4; }
-    #drop-zone svg { display: block; margin: 0 auto 10px; opacity: 0.4; }
-    #drop-zone p { font-size: 0.85rem; color: #52525b; }
-    #drop-zone strong { color: #18181b; }
-    #file-name { font-size: 0.75rem; color: #16a34a; margin-top: 6px;
-                 font-weight: 500; word-break: break-all; }
-    #file-input { display: none; }
-
-    /* Param groups */
-    .param-group { display: flex; flex-direction: column; gap: 12px; }
-
-    .param-row label {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      font-size: 0.82rem;
-      color: #3f3f46;
-      margin-bottom: 4px;
-    }
-    .param-row label span { font-weight: 600; color: #2563eb; min-width: 40px; text-align: right; }
-
-    input[type=range] {
-      width: 100%;
-      accent-color: #2563eb;
-      cursor: pointer;
-    }
-
-    select {
-      width: 100%;
-      padding: 6px 10px;
-      border: 1px solid #d4d4d8;
-      border-radius: 6px;
-      font-size: 0.82rem;
-      background: #fff;
-      cursor: pointer;
-    }
-
-    .toggle-row {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      font-size: 0.82rem;
-      color: #3f3f46;
-    }
-    .toggle-row input[type=checkbox] { width: 16px; height: 16px; cursor: pointer; accent-color: #2563eb; }
-
-    input[type=text] {
-      width: 100%;
-      padding: 6px 10px;
-      border: 1px solid #d4d4d8;
-      border-radius: 6px;
-      font-size: 0.82rem;
-    }
-
-    /* Generate button */
-    #generate-btn {
-      width: 100%;
-      padding: 11px;
-      background: #2563eb;
-      color: #fff;
-      font-size: 0.9rem;
-      font-weight: 600;
-      border: none;
-      border-radius: 8px;
-      cursor: pointer;
-      transition: background 0.15s, opacity 0.15s;
-    }
-    #generate-btn:hover { background: #1d4ed8; }
-    #generate-btn:disabled { opacity: 0.5; cursor: not-allowed; }
-
-    /* ── Preview area ── */
-    .preview-area {
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      justify-content: center;
-      padding: 32px;
-      position: relative;
-      gap: 16px;
-    }
-
-    #preview-container {
-      background: #fff;
-      border: 1px solid #e4e4e7;
-      border-radius: 12px;
-      box-shadow: 0 1px 3px rgba(0,0,0,0.08);
-      overflow: hidden;
-      max-width: 100%;
-      max-height: calc(100vh - 160px);
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      min-width: min(400px, 100%);
-      min-height: 400px;
-    }
-
-    #preview-img {
-      max-width: 100%;
-      max-height: calc(100vh - 160px);
-      display: none;
-      cursor: zoom-in;
-    }
-
-    #placeholder {
-      text-align: center;
-      color: #a1a1aa;
-    }
-    #placeholder svg { display: block; margin: 0 auto 12px; opacity: 0.3; }
-    #placeholder p { font-size: 0.9rem; }
-
-    #spinner {
-      display: none;
-      flex-direction: column;
-      align-items: center;
-      gap: 12px;
-      color: #71717a;
-      font-size: 0.85rem;
-    }
-    .spin {
-      width: 32px; height: 32px;
-      border: 3px solid #e4e4e7;
-      border-top-color: #2563eb;
-      border-radius: 50%;
-      animation: spin 0.7s linear infinite;
-    }
-    @keyframes spin { to { transform: rotate(360deg); } }
-
-    #error-msg {
-      display: none;
-      background: #fef2f2;
-      border: 1px solid #fecaca;
-      color: #dc2626;
-      padding: 10px 14px;
-      border-radius: 8px;
-      font-size: 0.82rem;
-      max-width: 500px;
-      text-align: center;
-    }
-
-    #stale-msg { display: none; font-size: 0.82rem; color: #52525b; text-align: center; }
-
-    #notes { display: none; font-size: 0.82rem; color: #713f12; background: #fefce8; border: 1px solid #fde68a;
-             padding: 10px 14px; border-radius: 8px; max-width: 640px; margin-bottom: 10px; line-height: 1.5; }
-
-    .dl-btn {
-      display: inline-block;
-      padding: 8px 20px;
-      background: #fff;
-      border: 1px solid #d4d4d8;
-      border-radius: 8px;
-      font-size: 0.82rem;
-      font-weight: 500;
-      cursor: pointer;
-      transition: background 0.15s;
-      text-decoration: none;
-      color: #18181b;
-    }
-    .dl-btn:hover { background: #f4f4f5; }
-
-    hr { border: none; border-top: 1px solid #e4e4e7; }
-
-    @media (max-width: 768px) {
-      .layout { grid-template-columns: 1fr; grid-template-rows: auto 1fr; height: auto; }
-      .sidebar { border-right: none; border-bottom: 1px solid #e4e4e7; }
-    }
+    @media (prefers-reduced-motion: reduce) { #sheets { transition: none; } }
   </style>
 </head>
 <body>
+<div class="app">
 
-<header>
-  <h1>Patent Drawing Converter</h1>
-  <span>STL → USPTO-style drawing</span>
-</header>
+  <form class="side left" id="settings" onsubmit="return false">
+    <h1>Patent Drawing Converter</h1>
 
-<div class="layout">
-
-  <!-- ── Sidebar ── -->
-  <aside class="sidebar">
-
-    <!-- Upload -->
     <div>
-      <div class="section-title">1. Upload STL File</div>
-      <div id="drop-zone" onclick="document.getElementById('file-input').click()">
-        <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
-          <path d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12"/>
-        </svg>
-        <p><strong>Click or drag</strong> an STL file here</p>
-        <div id="file-name"></div>
-      </div>
-      <input type="file" id="file-input" accept=".stl" />
+      <button type="button" id="drop-zone"><strong id="file-name">Choose an STL file</strong><small id="file-info">or drop one anywhere on this page</small></button>
+      <input type="file" id="file-input" accept=".stl" hidden />
     </div>
 
-    <hr />
+    <div class="field">
+      <label for="views">Drawings</label>
+      <select id="views">
+        <option value="8" selected>Full set, 8 figures</option>
+        <option value="7">Full set, 7 figures</option>
+        <option value="1">One view only</option>
+      </select>
+      <p class="hint" id="views-hint">All six sides, plus a view from above and one from behind and below.</p>
+    </div>
 
-    <!-- View controls -->
-    <div>
-      <div class="section-title">2. Views</div>
-      <div class="param-group">
-        <div class="param-row">
-          <label>View set</label>
-          <select id="view_mode">
-            <option value="standard" selected>Standard views (design patent)</option>
-            <option value="single">Single view</option>
+    <div class="field" id="label-field" hidden>
+      <label for="figure_label">Figure label</label>
+      <input type="text" id="figure_label" maxlength="40" placeholder="FIG. 3" />
+      <p class="hint">Leave empty if this is the only drawing you file.</p>
+    </div>
+
+    <fieldset>
+      <legend class="legend">Shading lines</legend>
+      <div class="choice">
+        <label><input type="radio" name="shading" value="contour" checked />On</label>
+        <label><input type="radio" name="shading" value="none" />Off</label>
+      </div>
+      <p class="hint">Design patents: leave on, since they show which surfaces are curved. Utility patents: your choice.</p>
+    </fieldset>
+
+    <fieldset>
+      <legend class="legend">Which way is up in the file?</legend>
+      <div class="choice">
+        <label><input type="radio" name="up_axis" value="z" checked />Z</label>
+        <label><input type="radio" name="up_axis" value="y" />Y</label>
+      </div>
+      <p class="hint">Change this if the part lies on its back.</p>
+    </fieldset>
+
+    <fieldset>
+      <legend class="legend">Which side is the front?</legend>
+      <div class="choice">
+        <label><input type="radio" name="model_rotation_deg" value="0" checked />0°</label>
+        <label><input type="radio" name="model_rotation_deg" value="90" />90°</label>
+        <label><input type="radio" name="model_rotation_deg" value="180" />180°</label>
+        <label><input type="radio" name="model_rotation_deg" value="270" />270°</label>
+      </div>
+      <p class="hint" id="front-hint">Turn the part until FIG. 2 shows its front.</p>
+    </fieldset>
+
+    <div class="stack">
+      <div class="field">
+        <label for="sheet_title">Title <output>optional</output></label>
+        <input type="text" id="sheet_title" maxlength="60" placeholder="Motor mount" />
+      </div>
+      <div class="field">
+        <label for="sheet_id">Inventor or docket number <output>optional</output></label>
+        <input type="text" id="sheet_id" maxlength="60" />
+        <p class="hint">Both are printed at the top of each sheet.</p>
+      </div>
+    </div>
+
+    <details id="tuning">
+      <summary>Fine tuning</summary>
+      <div class="stack">
+        <div class="field">
+          <label for="view_azimuth"><span>Perspective angle, around</span> <output data-unit="°"></output></label>
+          <input type="range" id="view_azimuth" min="0" max="355" step="5" value="45" />
+        </div>
+        <div class="field">
+          <label for="view_elevation"><span>Perspective angle, height</span> <output data-unit="°"></output></label>
+          <input type="range" id="view_elevation" min="-90" max="90" step="5" value="30" />
+        </div>
+        <div class="field" id="spacing-field">
+          <label for="hatch_spacing"><span>Space between shading lines</span> <output data-unit=" pt"></output></label>
+          <input type="range" id="hatch_spacing" min="3" max="10" step="0.5" value="5" />
+        </div>
+        <div class="field">
+          <label for="crease_angle_deg"><span>Draw edges sharper than</span> <output data-unit="°"></output></label>
+          <input type="range" id="crease_angle_deg" min="5" max="60" step="5" value="25" />
+          <p class="hint">Lower it if a shallow edge is missing.</p>
+        </div>
+        <div class="field">
+          <label for="weight">Line weight</label>
+          <select id="weight">
+            <option value="0.9,0.5">Light</option>
+            <option value="1.2,0.7" selected>Normal</option>
+            <option value="1.6,0.95">Heavy</option>
           </select>
         </div>
-        <div class="param-row">
-          <label for="rear_perspective">Second perspective, from behind and below</label>
-          <select id="rear_perspective">
-            <option value="true" selected>Include (recommended)</option>
-            <option value="false">Leave out</option>
-          </select>
-        </div>
-        <div class="param-row">
-          <label>Model "up" axis</label>
-          <select id="up_axis">
-            <option value="z" selected>Z up</option>
-            <option value="y">Y up</option>
-          </select>
-        </div>
-        <div class="param-row">
+        <div class="field">
           <label for="smoothing">Rough surfaces, such as 3D scans</label>
           <select id="smoothing">
-            <option value="auto" selected>Smooth if the file needs it (recommended)</option>
+            <option value="auto" selected>Smooth if the file needs it</option>
             <option value="on">Always smooth</option>
             <option value="off">Draw exactly as in the file</option>
           </select>
         </div>
-        <div class="param-row">
-          <label>Turn model (choose the front) <span id="val-model_rotation_deg">0°</span></label>
-          <input type="range" id="model_rotation_deg" min="0" max="270" step="90" value="0" />
-        </div>
-        <div class="param-row">
-          <label>Perspective view: azimuth <span id="val-view_azimuth">45°</span></label>
-          <input type="range" id="view_azimuth" min="0" max="359" step="1" value="45" />
-        </div>
-        <div class="param-row">
-          <label>Perspective view: elevation <span id="val-view_elevation">30°</span></label>
-          <input type="range" id="view_elevation" min="-90" max="90" step="1" value="30" />
-        </div>
-        <div class="param-row">
-          <label>Projection</label>
-          <select id="projection">
-            <option value="orthographic" selected>Orthographic (recommended)</option>
-            <option value="perspective">Perspective (single view only)</option>
-          </select>
-        </div>
-        <div class="param-row">
-          <label>Field of View <span id="val-fov_deg">35°</span></label>
-          <input type="range" id="fov_deg" min="10" max="90" step="1" value="35" />
-        </div>
+        <button type="button" class="btn" id="reset">Reset fine tuning</button>
       </div>
-    </div>
+    </details>
+  </form>
 
-    <hr />
-
-    <!-- Light controls -->
-    <div>
-      <div class="section-title">3. Light Direction</div>
-      <div class="param-group">
-        <div class="param-row">
-          <label>Azimuth <span id="val-light_azimuth">135°</span></label>
-          <input type="range" id="light_azimuth" min="0" max="359" step="1" value="135" />
-        </div>
-        <div class="param-row">
-          <label>Elevation <span id="val-light_elevation">45°</span></label>
-          <input type="range" id="light_elevation" min="0" max="90" step="1" value="45" />
-        </div>
-      </div>
-    </div>
-
-    <hr />
-
-    <!-- Hatching controls -->
-    <div>
-      <div class="section-title">4. Surface Shading</div>
-      <div class="param-group">
-        <div class="param-row">
-          <label>Style</label>
-          <select id="shading">
-            <option value="none" selected>None (clean line drawing)</option>
-            <option value="contour">Contour lines (follow the surface)</option>
-            <option value="hatch">Straight lines (slanted ones mean shiny or clear)</option>
-            <option value="stipple">Stippling</option>
-          </select>
-        </div>
-        <div class="param-row" id="hatch-angle-row" hidden>
-          <label>Line angle <span id="val-hatch_angle">45°</span></label>
-          <input type="range" id="hatch_angle" min="0" max="179" step="1" value="45" />
-        </div>
-        <div class="param-row" id="hatch-spacing-row" hidden>
-          <label>Spacing <span id="val-hatch_spacing">5pt</span></label>
-          <input type="range" id="hatch_spacing" min="2" max="14" step="0.5" value="5" />
-        </div>
-      </div>
-    </div>
-
-    <hr />
-
-    <!-- Line weight controls -->
-    <div>
-      <div class="section-title">5. Line Weights</div>
-      <div class="param-group">
-        <div class="param-row">
-          <label>Outside outline <span id="val-line_width_outline">1.2pt</span></label>
-          <input type="range" id="line_width_outline" min="0.3" max="4" step="0.1" value="1.2" />
-        </div>
-        <div class="param-row">
-          <label>Inside edges <span id="val-line_width_detail">0.7pt</span></label>
-          <input type="range" id="line_width_detail" min="0.2" max="3" step="0.1" value="0.7" />
-        </div>
-        <div class="param-row">
-          <label>Crease angle threshold <span id="val-crease_angle_deg">25°</span></label>
-          <input type="range" id="crease_angle_deg" min="5" max="80" step="5" value="25" />
-        </div>
-      </div>
-    </div>
-
-    <hr />
-
-    <!-- Output controls -->
-    <div>
-      <div class="section-title">6. Output</div>
-      <div class="param-group">
-        <div class="param-row">
-          <label>PNG DPI (single view) <span id="val-output_dpi">300</span></label>
-          <input type="range" id="output_dpi" min="72" max="600" step="1" value="300" />
-        </div>
-        <div class="toggle-row">
-          <label>Figure label</label>
-          <input type="checkbox" id="show_figure_label" checked />
-        </div>
-        <div class="param-row">
-          <label>Label text</label>
-          <input type="text" id="figure_label" value="FIG. 1" />
-        </div>
-      </div>
-    </div>
-
-    <hr />
-
-    <button id="generate-btn" disabled>Generate Drawing</button>
-
-  </aside>
-
-  <!-- ── Preview ── -->
-  <main class="preview-area">
-    <div id="preview-container">
-      <div id="placeholder">
-        <svg width="64" height="64" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1">
-          <rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M9 21V9"/>
-        </svg>
-        <p>Upload an STL file and click<br><strong>Generate Drawing</strong></p>
-      </div>
-      <div id="spinner">
-        <div class="spin"></div>
-        <span>Generating patent drawing...</span>
-      </div>
-      <img id="preview-img" alt="Generated patent drawing" title="Click to open full size" />
-    </div>
-    <div id="error-msg" role="alert"></div>
-    <div id="notes" role="status"></div>
-    <div id="stale-msg" role="status">Settings changed. Click <strong>Generate Drawing</strong> to update the preview and downloads.</div>
-    <div id="download-row" style="display:none; gap:10px; flex-wrap:wrap; justify-content:center; margin-top:14px;">
-      <a class="dl-btn" href="#" data-fmt="pdf">Download PDF sheets</a>
-      <a class="dl-btn" href="#" data-fmt="svg">Download SVG (editable)</a>
-      <a class="dl-btn" href="#" data-fmt="png">Download PNG</a>
-    </div>
+  <main>
+    <div id="status" role="status" hidden></div>
+    <div id="error" role="alert" hidden></div>
+    <div id="notes" hidden></div>
+    <div id="empty"><div class="paper"></div><p>Your sheets appear here as they would be filed.</p></div>
+    <div id="sheets"></div>
   </main>
 
+  <section class="side right" aria-label="Checks and downloads">
+    <div>
+      <h2>Drawing checks</h2>
+      <p id="verdict" role="status">Choose a file to start.</p>
+      <ul class="checks" id="found"></ul>
+      <details id="passed" hidden><summary></summary><ul class="checks"></ul></details>
+    </div>
+    <div id="results" class="stack" hidden>
+      <div>
+        <h2>Download</h2>
+        <div class="downloads">
+          <button type="button" class="btn primary" data-fmt="pdf">PDF sheets for filing</button>
+          <button type="button" class="btn" data-fmt="svg">SVG to edit</button>
+          <button type="button" class="btn" data-fmt="png">PNG picture</button>
+        </div>
+      </div>
+      <div>
+        <h2>Check these yourself</h2>
+        <ul class="own">
+          <li id="own-front">FIG. 2 shows the front, right way up.</li>
+          <li>The file holds only what you want to patent. Everything in it is drawn as part of the design.</li>
+          <li>A patent attorney or illustrator has looked the sheets over. These checks are the app's own, not the patent office's.</li>
+        </ul>
+      </div>
+      <div id="descriptions-box">
+        <h2>Figure descriptions</h2>
+        <p id="descriptions"></p>
+        <button type="button" class="btn" id="copy">Copy text</button>
+        <p class="hint">A design application lists these. Have your attorney confirm the wording.</p>
+      </div>
+    </div>
+  </section>
 </div>
 
 <script>
-  // ── Slider value display ──────────────────────────────────────────────────
-  const sliderUnits = {
-    view_azimuth: '°', view_elevation: '°', fov_deg: '°',
-    light_azimuth: '°', light_elevation: '°',
-    hatch_angle: '°',
-    hatch_spacing: 'pt', model_rotation_deg: '°',
-    line_width_outline: 'pt', line_width_detail: 'pt',
-    crease_angle_deg: '°',
-    output_dpi: '',
+  const $ = id => document.getElementById(id);
+  const form = $('settings');
+  const make = (tag, props = {}, ...children) => {
+    const el = Object.assign(document.createElement(tag), props);
+    el.append(...children);
+    return el;
   };
+  const show = (el, text) => { el.textContent = text || ''; el.hidden = !text; };
 
-  // Only show the shading controls the chosen style uses
-  const shadingSelect = document.getElementById('shading');
-  function syncShadingControls() {
-    document.getElementById('hatch-angle-row').hidden = shadingSelect.value !== 'hatch';
-    document.getElementById('hatch-spacing-row').hidden = shadingSelect.value === 'none';
-  }
-  shadingSelect.addEventListener('change', syncShadingControls);
-  syncShadingControls();
+  // ── Settings ──────────────────────────────────────────────────────────────
+  const tuning = [...$('tuning').querySelectorAll('input, select')];
 
-  document.querySelectorAll('input[type=range]').forEach(slider => {
-    const display = document.getElementById('val-' + slider.id);
-    if (!display) return;
-    const unit = sliderUnits[slider.id] ?? '';
-    slider.addEventListener('input', () => {
-      display.textContent = slider.value + unit;
-    });
-  });
-
-  // ── File upload ───────────────────────────────────────────────────────────
-  let selectedFile = null;
-
-  const dropZone = document.getElementById('drop-zone');
-  const fileInput = document.getElementById('file-input');
-  const fileNameEl = document.getElementById('file-name');
-  const generateBtn = document.getElementById('generate-btn');
-
-  function setFile(file) {
-    if (!file || !file.name.toLowerCase().endsWith('.stl')) {
-      showError('Please select a .stl file.');
-      return;
-    }
-    selectedFile = file;
-    errorMsg.style.display = 'none';
-    markStale();
-    fileNameEl.textContent = file.name + ' (' + (file.size / 1024).toFixed(1) + ' KB)';
-    dropZone.classList.add('has-file');
-    generateBtn.disabled = false;
-  }
-
-  fileInput.addEventListener('change', () => {
-    if (fileInput.files[0]) setFile(fileInput.files[0]);
-    fileInput.value = '';   // so the same file can be picked again after it is re-exported
-  });
-
-  dropZone.addEventListener('dragover', e => {
-    e.preventDefault();
-    dropZone.classList.add('dragover');
-  });
-  dropZone.addEventListener('dragleave', () => dropZone.classList.remove('dragover'));
-  dropZone.addEventListener('drop', e => {
-    e.preventDefault();
-    dropZone.classList.remove('dragover');
-    if (e.dataTransfer.files[0]) setFile(e.dataTransfer.files[0]);
-  });
-
-  // ── Collect params ────────────────────────────────────────────────────────
   function collectParams() {
-    const sliderIds = [
-      'view_azimuth','view_elevation','fov_deg',
-      'light_azimuth','light_elevation',
-      'hatch_angle','hatch_spacing','model_rotation_deg',
-      'line_width_outline','line_width_detail','crease_angle_deg',
-      'output_dpi',
-    ];
-    const params = {};
-    sliderIds.forEach(id => {
-      const el = document.getElementById(id);
-      if (el) params[id] = parseFloat(el.value);
+    const picked = name => form.querySelector(`input[name=${name}]:checked`).value;
+    const [outline, detail] = $('weight').value.split(',').map(Number);
+    const single = $('views').value === '1';
+    return {
+      view_mode: single ? 'single' : 'standard',
+      rear_perspective: $('views').value === '8',
+      show_figure_label: !single || !!$('figure_label').value.trim(),
+      figure_label: $('figure_label').value.trim(),
+      shading: picked('shading'),
+      up_axis: picked('up_axis'),
+      model_rotation_deg: Number(picked('model_rotation_deg')),
+      sheet_title: $('sheet_title').value.trim(),
+      sheet_id: $('sheet_id').value.trim(),
+      view_azimuth: Number($('view_azimuth').value),
+      view_elevation: Number($('view_elevation').value),
+      hatch_spacing: Number($('hatch_spacing').value),
+      crease_angle_deg: Number($('crease_angle_deg').value),
+      line_width_outline: outline, line_width_detail: detail,
+      smoothing: $('smoothing').value,
+    };
+  }
+
+  function syncControls() {
+    const views = $('views').value, single = views === '1';
+    $('label-field').hidden = !single;
+    $('views-hint').textContent = {
+      8: 'All six sides, plus a view from above and one from behind and below.',
+      7: 'All six sides and a view from above. Recesses at the back or underneath may be unclear.',
+      1: 'On its own sheet. Set the angle under Fine tuning.',
+    }[views];
+    $('front-hint').textContent = single ? 'Turns the part under the view.' : 'Turn the part until FIG. 2 shows its front.';
+    $('own-front').textContent = single ? 'The part is the right way up.' : 'FIG. 2 shows the front, right way up.';
+    $('spacing-field').hidden = form.querySelector('input[name=shading]:checked').value === 'none';
+    form.querySelectorAll('input[type=range]').forEach(s => {
+      const out = s.closest('.field').querySelector('output');
+      out.textContent = s.value + out.dataset.unit;
     });
-    ['projection','view_mode','up_axis','smoothing','shading','rear_perspective'].forEach(id => {
-      params[id] = document.getElementById(id).value;
+  }
+  form.addEventListener('input', syncControls);
+  form.addEventListener('change', () => { syncControls(); redraw(); });
+  form.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.type === 'text') e.target.blur(); });
+  $('views').addEventListener('change', () => { if ($('views').value === '1') $('tuning').open = true; });
+  $('reset').addEventListener('click', () => {
+    tuning.forEach(el => {
+      if (el.tagName === 'SELECT') el.value = [...el.options].find(o => o.defaultSelected).value;
+      else el.value = el.defaultValue;
     });
-    params.show_figure_label = document.getElementById('show_figure_label').checked;
-    params.figure_label = document.getElementById('figure_label').value.trim() || 'FIG. 1';
-    return params;
+    syncControls();
+    redraw();
+  });
+  syncControls();
+
+  // ── The file ──────────────────────────────────────────────────────────────
+  let file = null;
+
+  function setFile(picked) {
+    if (!picked) return;
+    if (!picked.name.toLowerCase().endsWith('.stl')) return show($('error'), 'That is not an STL file. Choose one that ends in .stl.');
+    file = picked;
+    $('file-name').textContent = file.name;
+    const kb = file.size / 1024;
+    $('file-info').textContent = (kb < 1000 ? Math.ceil(kb) + ' KB' : (kb / 1024).toFixed(1) + ' MB') + ', click to change';
+    $('drop-zone').classList.add('has-file');
+    redraw(true);
   }
-
-  // ── Generate ──────────────────────────────────────────────────────────────
-  const previewImg = document.getElementById('preview-img');
-  previewImg.addEventListener('click', () => window.open(previewImg.src, '_blank'));
-  const placeholder = document.getElementById('placeholder');
-  const spinner = document.getElementById('spinner');
-  const errorMsg = document.getElementById('error-msg');
-  const downloadRow = document.getElementById('download-row');
-
-  const notesEl = document.getElementById('notes');
-  const staleMsg = document.getElementById('stale-msg');
-
-  // The file and settings behind the current preview. Downloads use these, so
-  // a downloaded drawing always matches the one on screen.
-  let shown = null;
-
-  function showError(message) {
-    errorMsg.textContent = 'Error: ' + message;
-    errorMsg.style.display = 'block';
-  }
-
-  function markStale() {
-    const changed = shown && (selectedFile !== shown.file ||
-      JSON.stringify(collectParams()) !== JSON.stringify(shown.params));
-    staleMsg.style.display = changed ? 'block' : 'none';
-  }
-  document.querySelector('.sidebar').addEventListener('input', markStale);
-
-  async function requestDrawing({ file, params }, fmt) {
-    const formData = new FormData();
-    formData.append('stl_file', file);
-    formData.append('params', JSON.stringify({ ...params, output_format: fmt }));
-    const resp = await fetch('/api/generate', { method: 'POST', body: formData });
-    if (!resp.ok) {
-      const err = await resp.json().catch(() => ({ error: resp.statusText }));
-      throw new Error(err.error || 'Server error');
-    }
-    const name = (resp.headers.get('X-Filename') || ('patent_drawing.' + fmt));
-    const notes = JSON.parse(resp.headers.get('X-Notes') || '[]');
-    return { blob: await resp.blob(), name, notes };
-  }
-
-  generateBtn.addEventListener('click', async () => {
-    if (!selectedFile) return;
-    placeholder.style.display = 'none';
-    previewImg.style.display = 'none';
-    spinner.style.display = 'flex';
-    errorMsg.style.display = 'none';
-    downloadRow.style.display = 'none';
-    notesEl.style.display = 'none';
-    generateBtn.disabled = true;
-    const job = { file: selectedFile, params: collectParams() };
-    shown = null;
-    markStale();
-    try {
-      const { blob, notes } = await requestDrawing(job, 'png');
-      shown = job;
-      if (notes.length) {
-        notesEl.textContent = notes.join(' ') + ' To compare, set "Rough surfaces" to "Draw exactly as in the file".';
-        notesEl.style.display = 'block';
-      }
-      URL.revokeObjectURL(previewImg.src);
-      previewImg.src = URL.createObjectURL(blob);
-      previewImg.style.display = 'block';
-      spinner.style.display = 'none';
-      downloadRow.style.display = 'flex';
-      markStale();
-    } catch (err) {
-      spinner.style.display = 'none';
-      placeholder.style.display = 'block';
-      showError(err.message);
-    } finally {
-      generateBtn.disabled = false;
-    }
+  $('drop-zone').addEventListener('click', () => $('file-input').click());
+  $('file-input').addEventListener('change', e => {
+    e.stopPropagation();            // not a setting
+    setFile(e.target.files[0]);
+    e.target.value = '';            // so the same file can be picked again after it is re-exported
+  });
+  document.addEventListener('dragover', e => { e.preventDefault(); $('drop-zone').classList.add('dragover'); });
+  document.addEventListener('dragleave', e => { if (!e.relatedTarget) $('drop-zone').classList.remove('dragover'); });
+  document.addEventListener('drop', e => {
+    e.preventDefault();
+    $('drop-zone').classList.remove('dragover');
+    setFile(e.dataTransfer.files[0]);
   });
 
-  // Each download re-renders in the chosen format (the server caches the mesh).
-  document.querySelectorAll('.dl-btn').forEach(btn => {
-    btn.addEventListener('click', async e => {
-      e.preventDefault();
-      if (!shown || btn.dataset.busy) return;
-      const label = btn.textContent;
-      btn.dataset.busy = '1';
-      btn.textContent = 'Preparing…';
-      errorMsg.style.display = 'none';
+  // ── Drawing ───────────────────────────────────────────────────────────────
+  // One drawing at a time. Changes made meanwhile are picked up when it is done.
+  let shown = null;                 // { file, params, id }: what is on screen, and what downloads give
+  let wanted = null, working = null;
+
+  async function getJson(url, options) {
+    let resp;
+    try { resp = await fetch(url, options); }
+    catch { throw new Error('The app is not answering. Check that it is still running.'); }
+    const body = await resp.json().catch(() => ({}));
+    if (!resp.ok) throw new Error(body.error || `The app reported an error (${resp.status}).`);
+    return body;
+  }
+
+  function redraw(force) {
+    if (!file) return;
+    const job = { file, params: collectParams() };
+    const same = other => other && other.file === job.file && JSON.stringify(other.params) === JSON.stringify(job.params);
+    if (!force && !working && same(shown)) return;
+    wanted = job;
+    working ??= drawWanted().finally(() => { working = null; });
+  }
+
+  async function drawWanted() {
+    while (wanted) {
+      const job = wanted;
+      wanted = null;
+      checkRun++;                   // stops the checks of the drawing being replaced
+      show($('error'));
+      show($('status'), 'Drawing…');
+      $('sheets').classList.add('old');
       try {
-        const { blob, name } = await requestDrawing(shown, btn.dataset.fmt);
-        const a = document.createElement('a');
-        a.href = URL.createObjectURL(blob);
-        a.download = name;
-        document.body.appendChild(a);
-        a.click();
-        a.remove();
+        const answer = await getJson('/api/drawings', { method: 'POST', body: formFor(job) });
+        shown = { ...job, id: answer.id };
+        if (!wanted) showDrawing(answer);
       } catch (err) {
-        showError(err.message);
-      } finally {
-        btn.textContent = label;
-        delete btn.dataset.busy;
+        if (wanted) continue;
+        shown = null;
+        $('sheets').replaceChildren();
+        $('empty').hidden = false;
+        $('results').hidden = true;
+        $('found').replaceChildren();
+        $('passed').hidden = true;
+        show($('notes'));
+        setVerdict('', 'No drawing to check.');
+        show($('error'), err.message);
       }
-    });
-  });
-</script>
+    }
+    show($('status'));
+    $('sheets').classList.remove('old');
+  }
 
+  function formFor(job, extra) {
+    const data = new FormData();
+    data.append('stl_file', job.file);
+    data.append('params', JSON.stringify({ ...job.params, ...extra }));
+    return data;
+  }
+
+  function showDrawing(answer) {
+    $('empty').hidden = true;
+    $('results').hidden = false;
+    $('sheets').classList.toggle('one', answer.sheets.length === 1);
+    $('sheets').replaceChildren(...answer.sheets.map((src, i) => make('a',
+      { className: 'sheet', href: `/api/drawings/${answer.id}/sheets.pdf#page=${i + 1}`, target: '_blank', title: 'Open the PDF' },
+      make('img', { src, alt: `Sheet ${i + 1} of ${answer.sheets.length}` }))));
+    show($('notes'), answer.notes.join(' '));
+    $('descriptions').textContent = answer.descriptions.join('\n');
+    $('descriptions-box').hidden = !answer.descriptions.length;
+    runChecks(answer);
+  }
+
+  // ── Checks ────────────────────────────────────────────────────────────────
+  let checkRun = 0;
+  const RANK = { pass: 0, skip: 1, look: 2, fail: 3 };
+
+  function setVerdict(kind, text) {
+    $('verdict').className = kind;
+    $('verdict').textContent = text;
+  }
+
+  async function runChecks({ id, steps }) {
+    const run = ++checkRun, results = new Map(), queue = [...steps];
+    let done = 0, trouble = null;
+    $('found').replaceChildren();
+    $('passed').hidden = true;
+    $('passed').open = false;
+    setVerdict('', 'Checking…');
+    const worker = async () => {
+      while (queue.length && run === checkRun && !trouble) {
+        try {
+          const found = await getJson(`/api/drawings/${id}/checks/${queue.shift()}`);
+          if (run !== checkRun) return;
+          found.forEach(r => {      // the figures report under one key: keep the worst, join the details
+            const old = results.get(r.key);
+            if (!old) return results.set(r.key, { ...r, details: r.detail ? [r.detail] : [] });
+            if (RANK[r.status] > RANK[old.status]) old.status = r.status;
+            if (r.detail) old.details.push(r.detail);
+            old.marks.push(...r.marks);
+          });
+          setVerdict('', `Checking… ${++done} of ${steps.length}`);
+        } catch (err) { trouble = err; }
+      }
+    };
+    await Promise.all([worker(), worker()]);
+    if (run !== checkRun) return;
+    showChecks([...results.values()], trouble);
+  }
+
+  function showChecks(results, trouble) {
+    const of = status => results.filter(r => r.status === status);
+    const row = r => {
+      const body = make('div', {}, make('span', { textContent: r.title }));
+      const text = r.details.slice(0, 3).join(' ') + (r.details.length > 3 ? ` And in ${r.details.length - 3} more figures.` : '');
+      if (text) body.append(make('p', { textContent: text }));
+      if (r.marks.length) {
+        const btn = make('button', { type: 'button', className: 'link', textContent: 'Show on the sheets' });
+        btn.addEventListener('click', () => toggleMarks(btn, r.marks));
+        body.append(btn);
+      }
+      return make('li', { className: r.status }, body);
+    };
+    const fail = of('fail'), look = of('look'), skip = of('skip'), pass = of('pass');
+    $('found').replaceChildren(...[...fail, ...look, ...skip].map(row));
+    $('passed').hidden = !pass.length;
+    $('passed').querySelector('summary').textContent = `${pass.length} ${pass.length === 1 ? 'check' : 'checks'} passed`;
+    $('passed').querySelector('ul').replaceChildren(...pass.map(row));
+    const things = n => n === 1 ? '1 thing' : `${n} things`;
+    if (trouble) setVerdict('fail', 'The checks could not finish. ' + trouble.message);
+    else if (fail.length) setVerdict('fail', `${things(fail.length)} to fix before filing` + (look.length ? `, ${look.length} to look at` : ''));
+    else if (look.length) setVerdict('look', `Meets the sheet rules, ${things(look.length)} to look at`);
+    else if (skip.length) setVerdict('look', `Passes the ${pass.length} checks that could be run`);
+    else setVerdict('pass', `Passes all ${pass.length} checks`);
+  }
+
+  function toggleMarks(btn, marks) {
+    const on = btn.dataset.on;
+    document.querySelectorAll('.mark').forEach(m => m.remove());
+    document.querySelectorAll('#found .link').forEach(b => { delete b.dataset.on; b.textContent = 'Show on the sheets'; });
+    if (on) return;
+    btn.dataset.on = '1';
+    btn.textContent = 'Hide marks (never in the PDF)';
+    const sheets = document.querySelectorAll('.sheet');
+    marks.forEach(([sheet, x, y]) => {
+      const m = make('span', { className: 'mark' });
+      m.style.left = x * 100 + '%';
+      m.style.top = y * 100 + '%';
+      sheets[sheet]?.append(m);
+    });
+    document.querySelector('.mark')?.scrollIntoView({ block: 'center' });
+  }
+
+  // ── Copy and download ─────────────────────────────────────────────────────
+  $('copy').addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText($('descriptions').textContent);
+      $('copy').textContent = 'Copied';
+    } catch {                       // no clipboard access: select it for Ctrl+C
+      getSelection().selectAllChildren($('descriptions'));
+      $('copy').textContent = 'Selected, press Ctrl+C';
+    }
+    setTimeout(() => { $('copy').textContent = 'Copy text'; }, 2000);
+  });
+
+  document.querySelectorAll('.downloads .btn').forEach(btn => btn.addEventListener('click', async () => {
+    const label = btn.textContent, fmt = btn.dataset.fmt;
+    btn.disabled = true;
+    btn.textContent = 'Preparing…';
+    try {
+      await working;                // a change just made is drawn first, so the file matches the screen
+      if (!shown) return;
+      const base = shown.file.name.replace(/\.stl$/i, '');
+      const resp = fmt === 'pdf' ? await fetch(`/api/drawings/${shown.id}/sheets.pdf`)
+        : await fetch('/api/generate', { method: 'POST', body: formFor(shown, { output_format: fmt }) });
+      if (!resp.ok) throw new Error((await resp.json().catch(() => ({}))).error || 'The download failed.');
+      const blob = await resp.blob(), href = URL.createObjectURL(blob);
+      const ext = blob.type.includes('zip') ? 'zip' : fmt;
+      const a = make('a', { href, download: `${base} drawings.${ext}` });
+      document.body.append(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(href), 60000);
+    } catch (err) {
+      show($('error'), err.message);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = label;
+    }
+  }));
+</script>
 </body>
 </html>

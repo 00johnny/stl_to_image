@@ -4,7 +4,7 @@ Turns an STL file into clean black-and-white line drawings for a patent filing.
 No AI: the lines are computed from the geometry, so every view is exact and
 repeatable.
 
-![The web page showing the standard views of a test bracket](docs/screenshot.png)
+![The web page: settings, the finished sheets of a test bracket, and the checks they passed](docs/screenshot.png)
 
 ## What it does
 
@@ -24,6 +24,11 @@ repeatable.
 
   ![Straight hatching compared with contour shading on a cylinder, a dome and a stepped block](docs/contour-shading.png)
 
+- **Checked before you file** — the web page shows the finished sheets as they would
+  be filed and checks them: every line against the part, the sheets against the patent
+  office's drawing rules (37 CFR 1.84), and whether the views explain the shape. Problems
+  can be marked on the sheets. It also writes the figure descriptions a design
+  application needs. These are this project's own checks, not an approval by the office.
 - **Large files** — a 3.5 million-triangle STL takes about 10 s to load and
   2–3 s per view on a 2-core machine. No GPU needed.
 
@@ -34,7 +39,10 @@ Web app:
     ./run.sh                 # Mac / Linux
     run.bat                  # Windows (or double-click it)
 
-Then open http://localhost:5050. The script finds Python 3.9+, creates the
+Then open http://localhost:5050 and drop in an STL file. It is drawn at once, and again
+whenever a setting changes. Shading lines are on by default on the page (off on the
+command line): design patents are expected to show the shape of curved surfaces, and
+adding shading after filing can count as new matter. The script finds Python 3.9+, creates the
 virtual environment, installs the dependencies and starts the app. Later runs
 skip whatever is already done, and reinstall only when `requirements.txt`
 changes.
@@ -57,6 +65,9 @@ STL is oriented differently use `--up y` and/or `--rotate 90|180|270`
 
 ## Settings worth knowing
 
+The page only shows the settings most people need. The rest, such as `hatch` and `stipple`
+shading or the light direction, are for the command line or the `params` of `/api/generate`.
+
 | Setting | Meaning |
 |---|---|
 | `crease_angle_deg` | Edges are drawn where surfaces meet at more than this angle. Lower = more lines on curved areas, higher = fewer. |
@@ -65,6 +76,7 @@ STL is oriented differently use `--up y` and/or `--rotate 90|180|270`
 | `rear_perspective` | Adds FIG. 8, the view from the opposite corner. On by default. |
 | `smoothing` | `auto` smooths only surfaces that are rough like a scan, `on` always, `off` never. |
 | `shading` | `none`, `contour`, `hatch` or `stipple`. |
+| `sheet_title` / `sheet_id` | Title, and inventor or docket number, printed in the top margin of the PDF sheets. |
 | `hatch_spacing` | Widest gap between shading lines in points (`--shading-spacing`). Lower = darker. |
 | `light_azimuth` / `light_elevation` | Where the light comes from. The default is the upper left at 45°. |
 
