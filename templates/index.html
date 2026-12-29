@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Patent Drawing Converter</title>
-  <style>
+  <style nonce="{{ nonce }}">
     :root {
       --ink: #1b1f24; --muted: #5c6570; --line: #d5dae0; --panel: #fff; --desk: #e6e9ed;
       --accent: #1f4e8c; --accent-soft: #e8eff8;
@@ -126,12 +126,13 @@
 <body>
 <div class="app">
 
-  <form class="side left" id="settings" onsubmit="return false">
+  <form class="side left" id="settings">
     <h1>Patent Drawing Converter</h1>
 
     <div>
       <button type="button" id="drop-zone"><strong id="file-name">Choose an STL file</strong><small id="file-info">or drop one anywhere on this page</small></button>
       <input type="file" id="file-input" accept=".stl" hidden />
+      {% if keep_minutes %}<p class="hint">Your file is used only to make your drawings. It is removed from the server {{ keep_minutes }} minutes after you last use it.</p>{% endif %}
     </div>
 
     <fieldset>
@@ -308,7 +309,7 @@
   </section>
 </div>
 
-<script>
+<script nonce="{{ nonce }}">
   const $ = id => document.getElementById(id);
   const form = $('settings');
   const make = (tag, props = {}, ...children) => {
@@ -382,6 +383,7 @@
     if ($('views').value !== '1') $('views').value = utility ? '4' : '8';
     form.querySelector(`input[name=shading][value=${utility ? 'none' : 'contour'}]`).checked = true;
   }));
+  form.addEventListener('submit', e => e.preventDefault());
   form.addEventListener('input', syncControls);
   form.addEventListener('change', () => { syncControls(); redraw(); });
   form.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.type === 'text') e.target.blur(); });
@@ -402,6 +404,7 @@
   function setFile(picked) {
     if (!picked) return;
     if (!picked.name.toLowerCase().endsWith('.stl')) return show($('error'), 'That is not an STL file. Choose one that ends in .stl.');
+    if (picked.size > {{ max_mb }} * 1024 * 1024) return show($('error'), 'That file is too large. The limit here is {{ max_mb }} MB.');
     file = picked;
     $('file-name').textContent = file.name;
     const kb = file.size / 1024;
@@ -831,8 +834,9 @@
       await working;                // a change just made is drawn first, so the file matches the screen
       if (!shown) return;
       const base = shown.file.name.replace(/\.stl$/i, '');
-      const resp = fmt === 'pdf' ? await fetch(`/api/drawings/${shown.id}/sheets.pdf`)
-        : await fetch('/api/generate', { method: 'POST', body: formFor(shown, { output_format: fmt }) });
+      let resp = fmt === 'pdf' ? await fetch(`/api/drawings/${shown.id}/sheets.pdf`) : null;
+      if (!resp || resp.status === 404)      // the server forgets a drawing after a while: then make it again
+        resp = await fetch('/api/generate', { method: 'POST', body: formFor(shown, { output_format: fmt }) });
       if (!resp.ok) throw new Error((await resp.json().catch(() => ({}))).error || 'The download failed.');
       const blob = await resp.blob(), href = URL.createObjectURL(blob);
       const ext = blob.type.includes('zip') ? 'zip' : fmt;

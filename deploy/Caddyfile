@@ -1,0 +1,8 @@
+# The web server in front of the app. It gets and renews the HTTPS certificate by itself.
+# Put your own domain name here; its DNS record has to point to this server.
+drawings.example.com {
+	request_body {
+		max_size 51MB
+	}
+	reverse_proxy 127.0.0.1:5050
+}

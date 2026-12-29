@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import copy
 import io
+import pickle
 import re
 import threading
 
@@ -79,6 +80,19 @@ class Drawing:
         plain = _pictures(sheets.plain_pdf)
         self.inks = [np.asarray(q) < 160 for q in plain]        # the sheets without part numbers
         self._show(plain if sheets.pdf is sheets.plain_pdf else _pictures(sheets.pdf))
+
+    def packed(self):
+        """This drawing as bytes, for another process: without the file and what is worked out from it."""
+        bare = copy.copy(self)
+        bare.stl = bare.prep = bare.pictures = bare._reference = bare._lock = None
+        return pickle.dumps(bare, pickle.HIGHEST_PROTOCOL)
+
+    @staticmethod
+    def unpacked(data, stl_bytes, prepare):
+        """The reverse. Only for bytes from packed(). prepare(stl_bytes, params) gives the mesh."""
+        drawing = pickle.loads(data)
+        drawing.stl, drawing.prep, drawing._lock = stl_bytes, prepare(stl_bytes, drawing.params), threading.Lock()
+        return drawing
 
     def _show(self, pictures):
         self.pictures = []

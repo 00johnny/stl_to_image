@@ -1664,12 +1664,13 @@ class SheetSet:
         return i // self.per_sheet, x / SHEET_W, 1.0 - y / SHEET_H
 
 
+VIEW_THREADS = 4                # views worked out side by side. Each may need some 500 MB
 THREADED_FACES = 1_000_000      # bigger parts are drawn one view at a time, to save memory
 
 
 def _compute_views(prep, angles, params, scale):
     """Several views at once: the array work leaves Python free to run threads side by side."""
-    workers = min(4, os.cpu_count() or 1, len(angles)) if len(prep.faces) <= THREADED_FACES else 1
+    workers = min(VIEW_THREADS, os.cpu_count() or 1, len(angles)) if len(prep.faces) <= THREADED_FACES else 1
     if params.shading == "contour":
         _smooth_surface(prep, float(params.crease_angle_deg))      # shared by all views, so work it out once
     with ThreadPoolExecutor(workers) as pool:
