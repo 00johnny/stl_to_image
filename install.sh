@@ -49,7 +49,6 @@ python -c "import matplotlib; matplotlib.font_manager._load_fontmanager(try_read
 if [ ! -f ".env" ]; then
     echo "Creating .env from .env.example..."
     cp .env.example .env
-    echo "  -> Edit .env to set SECRET_KEY before running in production."
 else
     echo ".env already exists, skipping."
 fi
@@ -57,7 +56,7 @@ fi
 echo ""
 echo "=== Install complete ==="
 echo ""
-echo "To start the development server:"
+echo "To start the app:"
 echo "  source venv/bin/activate"
 echo "  python app.py"
 echo ""

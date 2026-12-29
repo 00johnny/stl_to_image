@@ -76,6 +76,9 @@ Orientation: Z is "up" and the front view looks at the model along +Y. If your
 STL is oriented differently use `--up y` and/or `--rotate 90|180|270`
 (the same options are in the web app).
 
+The app can only be reached from your own computer. To let others use it, see
+[Putting the app on the internet](docs/going-public.md).
+
 ## Settings worth knowing
 
 The page only shows the settings most people need. The rest, such as `hatch` and `stipple`

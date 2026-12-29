@@ -3,30 +3,62 @@ app.py — Flask web server for the Patent Drawing Converter.
 """
 
 import copy
-import hashlib
 import io
 import json
 import math
-import os
 import re
-import threading
-import uuid
-from collections import OrderedDict
+import secrets
 
 from dotenv import load_dotenv
-from flask import Flask, abort, jsonify, render_template, request, send_file
-from flask_cors import CORS
+from flask import Flask, abort, g, jsonify, render_template, request, send_file
+from werkzeug.middleware.proxy_fix import ProxyFix
 
 load_dotenv()
 
-import drawing_checks
-from patent_drawing import STANDARD_VIEWS, DrawingParams, PartNumber, draw_sheets, figure_descriptions, generate, prepare_mesh
+import settings
+from patent_drawing import STANDARD_VIEWS, DrawingParams, PartNumber
+from visitors import Shelf, TooMany, Turnstile
+from workers import Crashed, Pool, Refused
+
+SETTINGS = settings.read()
+POOL = Pool(SETTINGS)               # draws and checks, in processes of their own
+SHELF = Shelf(SETTINGS)             # finished drawings, in memory only
+TURNSTILE = Turnstile(SETTINGS)     # how much each visitor may ask for
 
 app = Flask(__name__)
-CORS(app, expose_headers=["X-Filename", "X-Notes"])
+app.config["MAX_CONTENT_LENGTH"] = SETTINGS.max_upload_mb * 1024 * 1024
+app.wsgi_app = ProxyFix(app.wsgi_app, x_for=SETTINGS.proxies, x_proto=SETTINGS.proxies, x_host=0)
 
-app.config["SECRET_KEY"] = os.getenv("SECRET_KEY", "dev-secret-change-me")
-app.config["MAX_CONTENT_LENGTH"] = int(os.getenv("MAX_UPLOAD_MB", 300)) * 1024 * 1024
+
+@app.before_request
+def guard():
+    if not SETTINGS.public and request.host.rsplit(":", 1)[0].strip("[]") not in settings.LOCAL_HOSTS:
+        # Someone put it behind a proxy, or a web page is trying to reach it through the browser.
+        return jsonify({"error": "This app is set up for use on its own computer only. "
+                                 "To put it on the internet, set PUBLIC=1 in .env and restart it. See docs/going-public.md."}), 403
+    if request.method == "POST" and request.headers.get("Sec-Fetch-Site", "same-origin") not in ("same-origin", "none"):
+        return jsonify({"error": "Requests from other web sites are not accepted."}), 403
+    g.nonce = secrets.token_urlsafe(16)
+
+
+@app.after_request
+def protect(resp):
+    resp.headers["X-Content-Type-Options"] = "nosniff"
+    resp.headers["Referrer-Policy"] = "same-origin"
+    resp.headers["X-Frame-Options"] = "DENY"
+    resp.headers["Cache-Control"] = "no-store"          # drawings of unfiled inventions stay out of every cache
+    if resp.mimetype == "text/html" and "nonce" in g:
+        resp.headers["Content-Security-Policy"] = (
+            f"default-src 'none'; script-src 'nonce-{g.nonce}'; style-src 'nonce-{g.nonce}'; img-src 'self'; connect-src 'self'; "
+            "form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
+    if request.is_secure:
+        resp.headers["Strict-Transport-Security"] = "max-age=31536000"
+    return resp
+
+
+def _visitor():
+    return TURNSTILE.name(request.remote_addr)
+
 
 FLOAT_FIELDS = {
     "view_azimuth", "view_elevation", "light_azimuth", "light_elevation",
@@ -53,26 +85,11 @@ LIMITS = {
     "image_width_inches": (1, 24), "image_height_inches": (1, 24),
     "crease_angle_deg": (1, 179), "hatch_spacing": (1, 60),
     "line_width_outline": (0.05, 10), "line_width_detail": (0.05, 10),
+    "min_line_px": (0, 100), "fov_deg": (1, 120), "views_per_sheet": (1, 2),
+    "model_rotation_deg": (-360, 360), "view_azimuth": (-360, 360), "view_elevation": (-90, 90),
+    "light_azimuth": (-360, 360), "light_elevation": (-90, 90), "hatch_angle": (-360, 360),
 }
-
-# Loading a big STL is the slow part, so keep the last few prepared meshes.
-# The preview and each download then reuse the same mesh.
-_MESH_CACHE: "OrderedDict[str, object]" = OrderedDict()
-_MESH_CACHE_SIZE = int(os.getenv("MESH_CACHE_SIZE", 2))
-
-
-def _prepared(stl_bytes: bytes, params: DrawingParams):
-    key = hashlib.sha1(stl_bytes).hexdigest() + f"|{params.up_axis}|{params.model_rotation_deg}|{params.smoothing}"
-    prep = _MESH_CACHE.get(key)
-    if prep is None:
-        prep = prepare_mesh(stl_bytes, params)
-        _MESH_CACHE[key] = prep
-        while len(_MESH_CACHE) > _MESH_CACHE_SIZE:
-            _MESH_CACHE.popitem(last=False)
-    else:
-        _MESH_CACHE.move_to_end(key)
-    return prep
-
+MAX_PIXELS = 60_000_000             # of a PNG
 
 NUMBERED_FIGURES = {n for n, _, _ in STANDARD_VIEWS} | {"rear perspective"}
 
@@ -86,7 +103,7 @@ def _clean_numbers(raw) -> list:
             raise BadNumber("A part number is up to four digits, with a letter after them if you like, such as 12 or 12a.")
         try:
             at, offset = [float(q) for q in n["at"]], [float(q) for q in n["offset"]]
-        except (KeyError, TypeError, ValueError):
+        except (KeyError, TypeError, ValueError, OverflowError):
             raise BadNumber("A part number has no position.") from None
         if len(at) != 3 or len(offset) != 2 or not all(map(math.isfinite, at + offset)) or n.get("figure") not in NUMBERED_FIGURES:
             raise BadNumber("A part number has no position.")
@@ -104,6 +121,8 @@ def _clean_params(raw: dict) -> dict:
         try:
             if k in FLOAT_FIELDS:
                 v = float(v)
+                if not math.isfinite(v):
+                    continue
             elif k in INT_FIELDS:
                 v = int(float(v))
             elif k in BOOL_FIELDS:
@@ -118,7 +137,7 @@ def _clean_params(raw: dict) -> dict:
                 v = " ".join("".join(c if c.isprintable() else " " for c in str(v)).split())[:TEXT_FIELDS[k]]
             else:
                 continue
-        except (ValueError, TypeError):
+        except (ValueError, TypeError, OverflowError):
             continue
         if k in LIMITS:
             lo, hi = LIMITS[k]
@@ -129,7 +148,8 @@ def _clean_params(raw: dict) -> dict:
 
 @app.route("/")
 def index():
-    return render_template("index.html")
+    return render_template("index.html", nonce=g.nonce, max_mb=SETTINGS.max_upload_mb,
+                           keep_minutes=round(SETTINGS.keep_minutes) if SETTINGS.public else None)
 
 
 def _read_request():
@@ -146,9 +166,12 @@ def _read_request():
         raw = json.loads(request.form.get("params", "{}"))
         if not isinstance(raw, dict):
             raise ValueError("params must be a JSON object")
-    except ValueError as e:
+    except (ValueError, RecursionError) as e:
         raise ValueError(f"Invalid params JSON: {e}") from e
-    return stl_bytes, DrawingParams.from_dict(_clean_params(raw))
+    params = DrawingParams.from_dict(_clean_params(raw))
+    if params.image_width_inches * params.image_height_inches * params.output_dpi ** 2 > MAX_PIXELS:
+        raise ValueError("The picture would be too large. Lower output_dpi or the picture size.")
+    return stl_bytes, params
 
 
 def _answer(work):
@@ -157,9 +180,11 @@ def _answer(work):
         return work()
     except (ValueError, BadNumber) as e:
         return jsonify({"error": str(e)}), 400
-    except Exception as e:
-        app.logger.exception("Error generating patent drawing")
-        return jsonify({"error": f"Failed to generate drawing: {e}"}), 500
+    except (Refused, TooMany) as e:
+        return jsonify({"error": str(e)}), e.status
+    except Crashed as e:
+        app.logger.error("Error generating patent drawing\n%s", e)
+        return jsonify({"error": "Something went wrong while drawing this part. The details are in the server's log."}), 500
 
 
 @app.route("/api/generate", methods=["POST"])
@@ -174,13 +199,12 @@ def generate_route():
     sheets, svg = zip with one SVG per figure.
     """
     def work():
+        TURNSTILE.count(_visitor())
         stl_bytes, params = _read_request()
-        with _DRAWING:
-            prep = _prepared(stl_bytes, params)
-            data, mimetype, filename = generate(stl_bytes, params, prep=prep)
+        data, mimetype, filename, notes = POOL.run(_visitor(), "file", stl_bytes, params)
         resp = send_file(io.BytesIO(data), mimetype=mimetype, as_attachment=False, download_name=filename)
         resp.headers["X-Filename"] = filename
-        resp.headers["X-Notes"] = json.dumps(prep.notes)      # what was done to a rough surface, if anything
+        resp.headers["X-Notes"] = json.dumps(notes)      # what was done to a rough surface, if anything
         return resp
     return _answer(work)
 
@@ -189,34 +213,24 @@ def generate_route():
 #
 # Finished drawings are kept in memory for a while, so that the sheets on screen, the
 # PDF and the checks are all about one and the same file. This needs a single server
-# process; with several, the page may be told that its drawing is gone.
-_DRAWING = threading.Lock()         # matplotlib can only draw one thing at a time
-_DRAWINGS: "OrderedDict[str, drawing_checks.Drawing]" = OrderedDict()
-_DRAWINGS_KEPT = int(os.getenv("DRAWINGS_KEPT", 6))
-
-
+# process; the workers do the heavy work. The random id is what gives access to a drawing.
 @app.route("/api/drawings", methods=["POST"])
 def new_drawing():
     """Takes the same form as /api/generate. Returns the sheets and the checks to ask for."""
     def work():
+        TURNSTILE.count(_visitor())
         stl_bytes, params = _read_request()
-        with _DRAWING:
-            prep = _prepared(stl_bytes, params)
-            drawing = drawing_checks.Drawing(stl_bytes, params, prep, draw_sheets(prep, params))
-        return _keep(drawing)
+        key = secrets.token_hex(16)
+        return _keep(key, stl_bytes, POOL.run(_visitor(), "draw", key, stl_bytes, params))
     return _answer(work)
 
 
-def _keep(drawing):
-    key, params = uuid.uuid4().hex, drawing.params
-    with _DRAWING:
-        _DRAWINGS[key] = drawing
-        while len(_DRAWINGS) > _DRAWINGS_KEPT:
-            _DRAWINGS.popitem(last=False)
+def _keep(key, stl_bytes, made):
+    SHELF.put(key, stl_bytes, made)
     return jsonify({
-        "id": key, "notes": drawing.prep.notes, "steps": drawing.steps(), "numbers": drawing.numbers(),
-        "sheets": [f"/api/drawings/{key}/sheets/{i + 1}.png" for i in range(len(drawing.pictures))],
-        "descriptions": figure_descriptions(params) if params.view_mode == "standard" else [],
+        "id": key, "notes": made["notes"], "steps": made["steps"], "numbers": made["numbers"],
+        "sheets": [f"/api/drawings/{key}/sheets/{i + 1}.png" for i in range(len(made["pictures"]))],
+        "descriptions": made["descriptions"],
     })
 
 
@@ -235,10 +249,9 @@ def renumber(key):
     """The same drawing with other part numbers, as a new drawing. JSON: {"part_numbers": [...]}."""
     old = _drawing(key)
     def work():
-        params, _ = _with_numbers(old.params)
-        with _DRAWING:
-            drawing = old.numbered(params)
-        return _keep(drawing)
+        params, _ = _with_numbers(old["params"])
+        new = secrets.token_hex(16)
+        return _keep(new, old["stl"], POOL.run(_visitor(), "renumber", key, new, params, key=key, load=lambda: (old["stl"], old["packed"])))
     return _answer(work)
 
 
@@ -248,21 +261,20 @@ def spot(key):
     "part_numbers": [those there already]}. Returns a part number without its number."""
     old = _drawing(key)
     def work():
-        params, body = _with_numbers(old.params)
+        params, body = _with_numbers(old["params"])
         try:
             sheet, x, y = int(body["sheet"]), float(body["x"]), float(body["y"])
-        except (KeyError, TypeError, ValueError):
+        except (KeyError, TypeError, ValueError, OverflowError):
             raise ValueError("Send sheet, x and y.") from None
-        if not (0 <= sheet < len(old.pictures) and 0 <= x <= 1 and 0 <= y <= 1):
+        if not (0 <= sheet < len(old["pictures"]) and 0 <= x <= 1 and 0 <= y <= 1):
             raise ValueError("That is not on a sheet.")
-        here = copy.copy(old)
-        here.params = params
-        return jsonify(here.new_number(sheet, x, y, str(body.get("number", "10"))[:6] or "10"))
+        return jsonify(POOL.run(_visitor(), "spot", key, params, sheet, x, y, str(body.get("number", "10"))[:6] or "10",
+                                key=key, load=lambda: (old["stl"], old["packed"])))
     return _answer(work)
 
 
 def _drawing(key):
-    drawing = _DRAWINGS.get(key)
+    drawing = SHELF.get(key)
     if drawing is None:
         abort(404)
     return drawing
@@ -270,23 +282,24 @@ def _drawing(key):
 
 @app.route("/api/drawings/<key>/sheets/<int:number>.png")
 def drawing_sheet(key, number):
-    pictures = _drawing(key).pictures
+    pictures = _drawing(key)["pictures"]
     if not 1 <= number <= len(pictures):
         abort(404)
-    return send_file(io.BytesIO(pictures[number - 1]), mimetype="image/png", max_age=3600)
+    return send_file(io.BytesIO(pictures[number - 1]), mimetype="image/png")
 
 
 @app.route("/api/drawings/<key>/sheets.pdf")
 def drawing_pdf(key):
-    return send_file(io.BytesIO(_drawing(key).sheets.pdf), mimetype="application/pdf", download_name="patent_drawings.pdf")
+    return send_file(io.BytesIO(_drawing(key)["pdf"]), mimetype="application/pdf", download_name="patent_drawings.pdf")
 
 
 @app.route("/api/drawings/<key>/checks/<step>")
 def drawing_check(key, step):
     drawing = _drawing(key)
-    if step not in drawing.steps():
+    if step not in drawing["steps"]:
         abort(404)
-    return _answer(lambda: jsonify(drawing.check(step)))
+    return _answer(lambda: jsonify(POOL.run(
+        _visitor(), "check", key, step, key=key, load=lambda: (drawing["stl"], drawing["packed"]))))
 
 
 @app.errorhandler(404)
@@ -305,8 +318,28 @@ def health():
     return jsonify({"status": "ok"})
 
 
+def serve():
+    from waitress import create_server
+
+    s = SETTINGS
+    POOL.start()
+    SHELF.start_sweeping()
+    server = create_server(
+        app, host=s.host, port=s.port, ident=None,
+        threads=s.queue + s.workers + 8,                    # those waiting for a drawing don't hold up the page itself
+        max_request_body_size=s.max_upload_mb * 1024 * 1024 + 1024 * 1024,      # beyond ours, so that ours gives the answer
+        connection_limit=200, channel_timeout=60,
+        clear_untrusted_proxy_headers=False)                # ProxyFix above reads those, as far as PROXIES allows
+    where = "localhost" if s.host in settings.LOCAL_HOSTS else s.host
+    print(f"Patent Drawing Converter is running on http://{where}:{s.port}", flush=True)
+    if s.public:
+        print(f"Open to the public: files up to {s.max_upload_mb} MB, {s.job_seconds:g} s per drawing, "
+              f"removed {s.keep_minutes:g} minutes after last use. See docs/going-public.md.", flush=True)
+    try:
+        server.run()
+    finally:
+        POOL.stop()
+
+
 if __name__ == "__main__":
-    port = int(os.getenv("PORT", 5050))
-    debug = os.getenv("FLASK_ENV", "development") == "development"
-    print(f"Starting Patent Drawing Converter on http://localhost:{port}")
-    app.run(host="0.0.0.0", port=port, debug=debug)
+    serve()
