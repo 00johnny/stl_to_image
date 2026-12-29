@@ -144,7 +144,7 @@
  "Overlapping assembly": {
   "error": null,
   "false_mm": 0,
-  "missing_mm": 124.8,
+  "missing_mm": 0,
   "rules": []
  },
  "Perforated plate": {
