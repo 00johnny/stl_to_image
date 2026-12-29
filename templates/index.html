@@ -204,6 +204,9 @@
 
     #stale-msg { display: none; font-size: 0.82rem; color: #52525b; text-align: center; }
 
+    #notes { display: none; font-size: 0.82rem; color: #713f12; background: #fefce8; border: 1px solid #fde68a;
+             padding: 10px 14px; border-radius: 8px; max-width: 640px; margin-bottom: 10px; line-height: 1.5; }
+
     .dl-btn {
       display: inline-block;
       padding: 8px 20px;
@@ -277,6 +280,14 @@
           <select id="up_axis">
             <option value="z" selected>Z up</option>
             <option value="y">Y up</option>
+          </select>
+        </div>
+        <div class="param-row">
+          <label for="smoothing">Rough surfaces, such as 3D scans</label>
+          <select id="smoothing">
+            <option value="auto" selected>Smooth if the file needs it (recommended)</option>
+            <option value="on">Always smooth</option>
+            <option value="off">Draw exactly as in the file</option>
           </select>
         </div>
         <div class="param-row">
@@ -412,6 +423,7 @@
       <img id="preview-img" alt="Generated patent drawing" title="Click to open full size" />
     </div>
     <div id="error-msg" role="alert"></div>
+    <div id="notes" role="status"></div>
     <div id="stale-msg" role="status">Settings changed. Click <strong>Generate Drawing</strong> to update the preview and downloads.</div>
     <div id="download-row" style="display:none; gap:10px; flex-wrap:wrap; justify-content:center; margin-top:14px;">
       <a class="dl-btn" href="#" data-fmt="pdf">Download PDF sheets</a>
@@ -503,7 +515,7 @@
       const el = document.getElementById(id);
       if (el) params[id] = parseFloat(el.value);
     });
-    ['projection','view_mode','up_axis','shading','rear_perspective'].forEach(id => {
+    ['projection','view_mode','up_axis','smoothing','shading','rear_perspective'].forEach(id => {
       params[id] = document.getElementById(id).value;
     });
     params.show_figure_label = document.getElementById('show_figure_label').checked;
@@ -519,6 +531,7 @@
   const errorMsg = document.getElementById('error-msg');
   const downloadRow = document.getElementById('download-row');
 
+  const notesEl = document.getElementById('notes');
   const staleMsg = document.getElementById('stale-msg');
 
   // The file and settings behind the current preview. Downloads use these, so
@@ -547,7 +560,8 @@
       throw new Error(err.error || 'Server error');
     }
     const name = (resp.headers.get('X-Filename') || ('patent_drawing.' + fmt));
-    return { blob: await resp.blob(), name };
+    const notes = JSON.parse(resp.headers.get('X-Notes') || '[]');
+    return { blob: await resp.blob(), name, notes };
   }
 
   generateBtn.addEventListener('click', async () => {
@@ -557,13 +571,18 @@
     spinner.style.display = 'flex';
     errorMsg.style.display = 'none';
     downloadRow.style.display = 'none';
+    notesEl.style.display = 'none';
     generateBtn.disabled = true;
     const job = { file: selectedFile, params: collectParams() };
     shown = null;
     markStale();
     try {
-      const { blob } = await requestDrawing(job, 'png');
+      const { blob, notes } = await requestDrawing(job, 'png');
       shown = job;
+      if (notes.length) {
+        notesEl.textContent = notes.join(' ') + ' To compare, set "Rough surfaces" to "Draw exactly as in the file".';
+        notesEl.style.display = 'block';
+      }
       URL.revokeObjectURL(previewImg.src);
       previewImg.src = URL.createObjectURL(blob);
       previewImg.style.display = 'block';

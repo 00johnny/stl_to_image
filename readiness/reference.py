@@ -35,6 +35,7 @@ STEP_MM = 0.12          # distance between rays on the sheet
 MAX_RAYS_ACROSS = 1400
 ANGLE_MARGIN = 3.0      # degrees either side of the edge angle that count as borderline
 SLIVER_MM = 0.05        # a change of angle has to outlast this distance on either side
+BUMP_MM = 1.5           # on a rough scan, the surface is averaged this far to either side
 HAIR = 1e-5             # depth steps below this share of the part's size are rounding
 
 
@@ -49,17 +50,21 @@ def view_axes(azimuth_deg, elevation_deg):
 class Reference:
     """The part, ready to have rays cast at it."""
 
-    def __init__(self, stl_bytes: bytes):
-        mesh = trimesh.load(io.BytesIO(stl_bytes), file_type="stl", force="mesh", process=False)
-        tri = np.asarray(mesh.triangles, dtype=np.float64)
+    def __init__(self, stl_bytes: bytes, centre_of: bytes | None = None):
+        """`centre_of`: another file whose middle the views are centred on."""
+        load = lambda data: np.asarray(trimesh.load(io.BytesIO(data), file_type="stl", force="mesh", process=False).triangles, dtype=np.float64)
+        tri = load(stl_bytes)
         n = np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0])
         length = np.linalg.norm(n, axis=1)
         ok = length > 0
         self.tri = tri[ok]
         self.normal = n[ok] / length[ok, None]
         lo, hi = self.tri.min(axis=(0, 1)), self.tri.max(axis=(0, 1))
-        self.tri = self.tri - (lo + hi) / 2.0
         self.size = float(np.linalg.norm(hi - lo)) / 2.0
+        if centre_of is not None:
+            whole = load(centre_of)
+            lo, hi = whole.min(axis=(0, 1)), whole.max(axis=(0, 1))
+        self.tri = self.tri - (lo + hi) / 2.0
 
     def camera(self, azimuth, elevation):
         return Camera(self, azimuth, elevation)
@@ -181,17 +186,22 @@ def sample_lines(lines, step):
 
 
 def check_view(ref: Reference, name, azimuth, elevation, lines, inches_per_unit,
-               edge_deg=25.0, min_step=5e-4) -> ViewCheck:
+               edge_deg=25.0, min_step=5e-4, rough=False,
+               tolerance_mm=TOLERANCE_MM) -> ViewCheck:
     """Compare drawn `lines` (polylines in part units, centred on the part) with the part.
 
     edge_deg  surfaces meeting at more than this angle need a line between them
     min_step  a depth step above this share of the part's size needs a line. Small for
-              machined parts, larger for scans, where the smallest folds are noise."""
+              machined parts, larger for scans, where the smallest folds are noise.
+    rough     the part is a scan. A bump needs no line, though one on it is not false: it
+              needs one where the surface, averaged over BUMP_MM, turns by more than edge_deg
+    tolerance_mm  how far out of place a line may be"""
     cam = ref.camera(azimuth, elevation)
     mm = inches_per_unit * 25.4 * ref.size              # sheet mm per camera unit
     span = float((cam.hi - cam.lo).max())
     h = max(STEP_MM / mm, span / MAX_RAYS_ACROSS)
-    tol = TOLERANCE_MM / mm
+    tol = tolerance_mm / mm
+    borderline = edge_deg / 2.0 if rough else edge_deg - ANGLE_MARGIN
 
     # The odd offset keeps rays off edges that lie on round coordinates.
     x = np.arange(cam.lo[0] - 2.382 * h, cam.hi[0] + 3 * h, h)
@@ -205,7 +215,7 @@ def check_view(ref: Reference, name, azimuth, elevation, lines, inches_per_unit,
     pairs = pairs[T[pairs[:, 0]] != T[pairs[:, 1]]]
     must_pt, may_pt = _classify(cam, grid[pairs[:, 0]], T[pairs[:, 0]], Z[pairs[:, 0]],
                                 grid[pairs[:, 1]], T[pairs[:, 1]], Z[pairs[:, 1]], edge_deg, min_step,
-                                SLIVER_MM / mm)
+                                SLIVER_MM / mm, BUMP_MM / mm if rough else 0.0)
 
     drawn, direction, length = sample_lines([np.asarray(l) / ref.size for l in lines], h / 2.0)
 
@@ -231,7 +241,7 @@ def check_view(ref: Reference, name, azimuth, elevation, lines, inches_per_unit,
             a, b = hits[i], hits[i + 1]
             _, angle, step, empty = cam.locate(P[i][differ], a[0][differ], a[1][differ],
                                                P[i + 1][differ], b[0][differ], b[1][differ])
-            justified[differ] = empty | (step > HAIR) | (angle > edge_deg - ANGLE_MARGIN)
+            justified[differ] = empty | (step > HAIR) | (angle > borderline)
         # A surface with no thickness, seen edge-on, is a line that no ray can hit.
         blank = np.all([t < 0 for t, _ in hits], axis=0)
         if blank.any():
@@ -247,7 +257,7 @@ def check_view(ref: Reference, name, azimuth, elevation, lines, inches_per_unit,
         points={"must": must_pt * mm, "missing": lost * mm, "false": bad * mm})
 
 
-def _classify(cam, a, ta, za, b, tb, zb, edge_deg, min_step, sliver):
+def _classify(cam, a, ta, za, b, tb, zb, edge_deg, min_step, sliver, bump=0.0):
     # Only pairs that could hold a line are worth a closer look.
     angle, step, empty = cam.compare(a, ta, za, b, tb, zb)
     look = empty | (angle > edge_deg - 2 * ANGLE_MARGIN) | (step > HAIR)
@@ -262,6 +272,25 @@ def _classify(cam, a, ta, za, b, tb, zb, edge_deg, min_step, sliver):
     p, q = where[sharp] - sliver * along[sharp], where[sharp] + sliver * along[sharp]
     across, _, gap = cam.compare(p, *cam.cast(p), q, *cam.cast(q))
     sharp[sharp] = gap | (across > edge_deg / 2.0)
+    if bump and sharp.any():
+        sharp[sharp] = _turns_on_average(cam, where[sharp], along[sharp], bump, edge_deg + 2 * ANGLE_MARGIN)
     must = empty | (step > min_step) | sharp
     may = ~must & ((step > HAIR) | (angle > edge_deg - ANGLE_MARGIN))
     return where[must], where[may]
+
+
+def _turns_on_average(cam, p, along, reach, angle_deg):
+    """Whether the average surface turns sharply at each point. Averaged over patches half
+    of `reach` deep, so single bumps cancel out. A tight bend, such as a thin rounded bone,
+    turns as much on either side as at the point itself, and is no edge."""
+    across = np.column_stack([-along[:, 1], along[:, 0]])
+    mean = []
+    for lo, hi in ((-1.0, -0.5), (-0.5, -0.05), (0.05, 0.5), (0.5, 1.0)):
+        total = np.zeros((len(p), 3))
+        for d in np.linspace(lo, hi, 5):
+            for w in np.linspace(-0.5, 0.5, 7):
+                t, _ = cam.cast(p + reach * (d * along + w * across))
+                total[t >= 0] += cam.n[t[t >= 0]]
+        mean.append(total / np.maximum(np.linalg.norm(total, axis=1), 1e-12)[:, None])
+    turn = [np.degrees(np.arccos(np.clip(np.einsum("ij,ij->i", a, b), -1.0, 1.0))) for a, b in zip(mean[:-1], mean[1:])]
+    return (turn[1] > angle_deg) & (turn[1] > 2.0 * np.maximum(turn[0], turn[2]))

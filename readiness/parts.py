@@ -35,6 +35,9 @@ class Part:
     load: Callable[[], bytes]
     edge_deg: float = 25.0          # surfaces meeting at more than this need a line
     min_step: float = 5e-4          # smallest depth step that needs one (share of part size)
+    truth: Callable[[], bytes] | None = None    # the same part without the scanner's faults, if known
+    rough: bool = False             # a real scan: its own bumps need no line, only the shape beneath them
+    tolerance_mm: float = 0.27      # how far out of place a line may be on the sheet
 
 
 # ── Made in code ─────────────────────────────────────────────────────────────
@@ -73,7 +76,7 @@ def _text(s, size, depth):
     from matplotlib.font_manager import FontProperties
     from matplotlib.textpath import TextPath
     rings = TextPath((0, 0), s, size=size, prop=FontProperties(family="DejaVu Sans", weight="bold")).to_polygons()
-    flat = CrossSection([np.asarray(r)[:-1] for r in rings])
+    flat = CrossSection([np.asarray(r)[-2::-1] for r in rings])     # fonts wind the other way: unturned, nothing is left
     lo_x, lo_y, hi_x, hi_y = flat.bounds()
     return flat.translate((-(lo_x + hi_x) / 2, -(lo_y + hi_y) / 2)).extrude(depth)
 
@@ -291,16 +294,42 @@ def open_sheet():
     return _stl(trimesh.Trimesh(V, F, process=False))
 
 
-def noisy_scan():
-    """A smooth part as a cheap scanner sees it: rough surface, gaps, loose specks."""
+def _scan_block(relief):
+    """A block with a hole, a round boss, and a ring and a bar cut `relief` deep."""
+    out = _box(50, 30, 12) - _rod(3.5, 20, (17, -7, 0)) + _rod(5, 5, (17, 7, 8.5))
+    ring = _rod(8, 10, (-12, 0, 11 - relief)) - _rod(6, 10, (-12, 0, 11 - relief))
+    return out - ring - _box(2, 18, 10, (4, 0, 11 - relief))
+
+
+def scanned_block(relief=1.5, noise=0.05, edge=0.45):
+    """The same block as a scanner sees it: small even triangles, soft edges, rough surface."""
+    def f(x, y, z):
+        box = min(25 - abs(x), 15 - abs(y), 6 - abs(z))
+        boss = min(5 - np.hypot(x - 17, y - 7), z, 11 - z)
+        hole = np.hypot(x - 17, y + 7) - 3.5
+        ring = min(8 - np.hypot(x + 12, y), np.hypot(x + 12, y) - 6, z - 6 + relief)
+        bar = min(1 - abs(x - 4), 9 - abs(y), z - 6 + relief)
+        return float(min(max(box, boss), hole, -ring, -bar))
+    m = _mesh(_implicit(f, (26.03, 16.07, 12.11), edge))
+    m.vertices += m.vertex_normals * np.random.default_rng(5).normal(0, noise, len(m.vertices))[:, None]
+    return _stl(m)
+
+
+def noisy_scan(clean=False):
+    """A smooth part as a cheap scanner sees it: rough surface, gaps, loose specks.
+    `clean` gives what a perfect scanner would see of the same areas."""
     rng = np.random.default_rng(7)
     m = trimesh.load(trimesh.util.wrap_as_stream(organic_blob()), file_type="stl")
     m = m.subdivide()
+    exact = m.vertices.copy()
     m.vertices += m.vertex_normals * rng.normal(0, 0.05, len(m.vertices))[:, None]
     keep = np.ones(len(m.faces), bool)
     for p in m.triangles_center[rng.choice(len(m.faces), 7, replace=False)]:
         keep &= np.linalg.norm(m.triangles_center - p, axis=1) > rng.uniform(0.6, 2.2)
     m.update_faces(keep)
+    if clean:
+        m.vertices = exact
+        return _stl(m)
     specks = [trimesh.creation.icosphere(1, 0.25).apply_translation(p) for p in rng.uniform(-24, 24, (12, 3))]
     return _stl(m, *specks)
 
@@ -327,7 +356,10 @@ MADE = [
     Part("Coil spring", "Curves that hide each other", "made", spring, min_step=5e-3),
     Part("Long rod", "Extreme proportions", "made", long_rod),
     Part("Bent sheet", "Surface with no thickness", "made", open_sheet),
-    Part("Simulated scan", "Messy scan", "made", noisy_scan, min_step=1e-2),
+    Part("Simulated scan", "Messy scan", "made", noisy_scan, min_step=1e-2, truth=lambda: noisy_scan(clean=True),
+         tolerance_mm=0.6),
+    Part("Scanned block", "Scan of a machined part", "made", scanned_block, truth=lambda: _stl(_scan_block(1.5)),
+         tolerance_mm=0.8),      # corners are cut by up to one triangle, which is this size
 ]
 
 
@@ -355,11 +387,11 @@ def _real(name, kind, file_id, sha256, **kw):
 
 REAL = [
     _real("Mouse skull", "Micro-CT scan", "63788",
-          "be5b6f9f1d6f1c390ef1d4fd16fae6cf45082ec721088f6aed4ecc2c11dc1c80", min_step=0.01),
+          "be5b6f9f1d6f1c390ef1d4fd16fae6cf45082ec721088f6aed4ecc2c11dc1c80", min_step=0.01, rough=True),
     _real("Anatomical heart", "Organic scan", "65904",
-          "1ec1d4c646bbe39c61963cca16199df11c8740b100b5621f5eb4ba08913a9212", min_step=0.01),
+          "1ec1d4c646bbe39c61963cca16199df11c8740b100b5621f5eb4ba08913a9212", min_step=0.01, rough=True),
     _real("Statue, rough scan", "Messy open scan, 165,000 triangles", "131487",
-          "d70bd99627700f6860fd6bf641c5d344c5423fa84b809d2fddf31fa70f15943d", min_step=0.01),
+          "d70bd99627700f6860fd6bf641c5d344c5423fa84b809d2fddf31fa70f15943d", min_step=0.01, rough=True),
     _real("Bottle and screw cap", "Assembly, thread, 393,000 triangles", "161438",
           "9771479685abc9abe0d91acef3f853f9d3b0a07131d82c6f4a20b388b8311ab1"),
     _real("Auger screw", "Helical blade, damaged mesh", "83003",

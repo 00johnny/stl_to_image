@@ -270,6 +270,45 @@ def test_gentle_curve_facing_the_viewer_gets_shading():
     assert len(shade(parts._stl(parts._box(60, 40, 2)))) == 0
 
 
+# ── Rough scans ──────────────────────────────────────────────────────────────
+
+def load(stl, **kw):
+    return pd.prepare_mesh(stl, pd.DrawingParams(**kw))
+
+
+SCANS = {"Simulated scan", "Scanned block"}
+
+
+@pytest.mark.parametrize("name", list(PART))
+def test_only_scans_are_smoothed(name):
+    prep = load(PART[name].load())
+    assert prep.smoothed == bool(prep.notes) == (name in SCANS)
+
+
+def test_smoothing_can_be_turned_off_and_on():
+    stl = PART["Scanned block"].load()
+    assert not load(stl, smoothing="off").smoothed
+    assert load(PART["Bracket"].load(), smoothing="on").smoothed
+
+
+def test_smoothing_moves_nothing_further_than_a_line_is_wide():
+    stl = PART["Scanned block"].load()
+    a, b = load(stl, smoothing="off"), load(stl)
+    assert np.linalg.norm(a.vertices - b.vertices, axis=1).max() <= pd.SMOOTH_MOVE * a.radius * 1.0001
+
+
+def test_loose_specks_are_left_out_and_reported():
+    prep = load(PART["Simulated scan"].load())
+    assert any(n.startswith("12 loose specks") for n in prep.notes)
+
+
+@pytest.mark.parametrize("relief,warned", [(1.5, False), (0.3, True), (1e-4, False)])
+def test_shallow_detail_lost_in_the_roughness_is_reported(relief, warned):
+    """Cuts 0.3 deep in a surface with bumps of 0.05: too faint to draw, so say so."""
+    notes = load(parts.scanned_block(relief)).notes
+    assert any(n.startswith("Check the top:") for n in notes) == warned
+
+
 # ── The drawings ─────────────────────────────────────────────────────────────
 
 BASE = json.loads(run.BASELINE.read_text(encoding="utf-8"))

@@ -22,6 +22,12 @@ be 0.27 mm out of place, about its own width. An error counts once it is 1 mm lo
 the printed sheet. A misplaced triangle under 0.1 mm wide on the sheet, with the same
 surface on both sides, needs no line. A part passes when none of its views has one.
 
+Scans are held to the shape beneath their bumps. The two made in code are compared with
+the same part before the scanner's faults were added. For the three real ones nobody has
+that, so an edge must be drawn where the surface, averaged over 1.5 mm on the sheet,
+turns. Outlines and steps are still checked against the file itself. A line drawn along
+a bump is not caught there.
+
 **Sheets** (`sheet_rules.py`). The finished PDF is rendered and measured against
 [37 CFR 1.84](https://www.ecfr.gov/current/title-37/chapter-I/subchapter-A/part-1/subpart-B/subject-group-ECFRc7605aa2d3f3782/section-1.84),
 once plain and once with contour shading.
@@ -31,8 +37,8 @@ Three of the sheet checks turn wording into numbers, because the rules give none
 - "No line too thin": at least 0.24 pt, one pixel at 300 dpi.
 - "Lines stay separate": no patch of solid black wider than 1 mm (two outlines side by
   side) when the sheet is reduced to two thirds and scanned at 300 dpi.
-- "No clutter": at most 40 loose marks under 1 mm in a view. Rough scans fail here: every
-  bump is real, so the lines are accurate, but the drawing is not usable.
+- "No clutter": at most 40 loose marks under 1 mm in a view. This is what rough scans fail when
+  they are drawn without smoothing.
 
 **Clarity** (`clarity.py`). Taken from what examiners complained about in
 [real cases](examiner-complaints.md):
