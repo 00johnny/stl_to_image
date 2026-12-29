@@ -28,7 +28,8 @@ import math
 import os
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
+from functools import lru_cache
 
 import numpy as np
 import trimesh
@@ -38,6 +39,8 @@ matplotlib.use("Agg")  # headless
 import matplotlib.pyplot as plt
 from matplotlib.backends.backend_pdf import PdfPages
 from matplotlib.collections import LineCollection
+from matplotlib.font_manager import FontProperties
+from matplotlib.textpath import TextPath
 
 matplotlib.rcParams["svg.fonttype"] = "none"   # keep labels as editable text
 matplotlib.rcParams["pdf.fonttype"] = 42
@@ -46,6 +49,15 @@ matplotlib.rcParams["pdf.fonttype"] = 42
 # ─────────────────────────────────────────────────────────────────────────────
 # Parameters
 # ─────────────────────────────────────────────────────────────────────────────
+
+@dataclass
+class PartNumber:
+    """A number beside a figure, with a lead line to a spot on the part: 37 CFR 1.84(p) and (q)."""
+    number: str
+    figure: str             # name of the view, such as "front". A single view counts as "perspective"
+    at: tuple               # the spot, along the axes of the file, from the middle of the part
+    offset: tuple           # from the spot to the middle of the number, in mm on the sheet: right, up
+
 
 class DrawingParams:
     """All user-adjustable parameters."""
@@ -60,7 +72,8 @@ class DrawingParams:
         view_elevation: float = 30.0,      # 90 = top, -90 = bottom
         projection: str = "orthographic",  # "orthographic" or "perspective"
         fov_deg: float = 35.0,             # perspective only
-        rear_perspective: bool = True,     # standard set: add FIG. 8, seen from behind and below
+        view_set: str = "all",             # standard set: "all" sides, or "main" (perspective, front, right, top)
+        rear_perspective: bool = True,     # all sides: add FIG. 8, seen from behind and below
         # Model orientation
         up_axis: str = "z",                # which STL axis points up: "z" or "y"
         model_rotation_deg: float = 0.0,   # spin about the up axis to choose the "front"
@@ -85,6 +98,8 @@ class DrawingParams:
         views_per_sheet: int = 2,          # PDF sheets of the standard set: 1 or 2
         show_figure_label: bool = True,
         figure_label: str = "FIG. 1",
+        patent_type: str = "design",       # "design" or "utility": wording of the figure descriptions, and the checks
+        part_numbers: list | tuple = (),   # see PartNumber; as objects or as dicts with the same fields
         sheet_title: str = "",             # PDF sheets: printed in the top margin, 37 CFR 1.84(c)
         sheet_id: str = "",                # the same: inventor's name, docket or application number
         # Legacy fields from the first version (accepted, ignored)
@@ -101,6 +116,7 @@ class DrawingParams:
         for key, val in d.items():
             if hasattr(p, key):
                 setattr(p, key, val)
+        p.part_numbers = [n if isinstance(n, PartNumber) else PartNumber(**n) for n in p.part_numbers]
         if p.projection == "isometric":      # old name for orthographic
             p.projection = "orthographic"
         return p
@@ -117,11 +133,15 @@ STANDARD_VIEWS = [
     ("bottom", 0.0, -90.0),
 ]
 
+MAIN_VIEWS = ("perspective", "front", "right side", "top")
+
 # USPTO sheet (37 CFR 1.84): US letter, margins top 1", left 1", right 5/8", bottom 3/8"
 SHEET_W, SHEET_H = 8.5, 11.0
 MARGIN_L, MARGIN_R, MARGIN_T, MARGIN_B = 1.0, 0.625, 1.0, 0.375
 LABEL_SPACE = 0.40  # inches reserved under each view for "FIG. n"
 NUMBER_SPACE = 0.35 # inches reserved at the top of each sheet for its number, "1/4"
+NUMBER_ROOM = (0.5, 0.25)       # inches kept free beside and above or below each view of a utility drawing, for part numbers
+LEAD_PT, LEAD_GAP = 0.5, 0.04   # width of a lead line in points, and its distance from the number in inches
 LABEL_PT, NUMBER_PT = 13, 14    # digits must be at least 1/8 inch high: 37 CFR 1.84(p)(3)
 
 
@@ -1349,6 +1369,8 @@ class ViewResult:
     dots: np.ndarray              # (M,2)
     extents: tuple                # xmin, xmax, ymin, ymax
     stats: dict = field(default_factory=dict)
+    azimuth: float = 0.0
+    elevation: float = 0.0
 
     @property
     def size(self):
@@ -1447,7 +1469,8 @@ def compute_view(prep: PreparedMesh, name: str, az: float, el: float,
 
     return ViewResult(name, outline, detail, detail_widths, hatch, dots, (xmin, xmax, ymin, ymax),
                       stats={"buffer": (W, H), "candidate_edges": int(len(A)),
-                             "outline_paths": len(outline), "detail_paths": len(detail)})
+                             "outline_paths": len(outline), "detail_paths": len(detail)},
+                      azimuth=float(az), elevation=float(el))
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -1462,6 +1485,40 @@ def _new_page(w_in, h_in, dpi):
     ax.set_ylim(0, h_in)
     ax.axis("off")
     return fig, ax
+
+
+def stand_up(params) -> np.ndarray:
+    """Matrix from the axes of the file to those of the drawing, as in prepare_mesh."""
+    a = math.radians(float(params.model_rotation_deg))
+    spin = np.array([[math.cos(a), -math.sin(a), 0.0], [math.sin(a), math.cos(a), 0.0], [0.0, 0.0, 1.0]])
+    return spin @ np.array([[1.0, 0, 0], [0, 0, -1], [0, 1, 0]]) if str(params.up_axis).lower() == "y" else spin
+
+
+@lru_cache(maxsize=512)
+def _ink_box(text):
+    """Left, bottom, width and height of a number's ink in inches, from where the text starts."""
+    b = TextPath((0, 0), text, size=LABEL_PT, prop=FontProperties(family="serif")).get_extents()
+    return b.x0 / 72.0, b.y0 / 72.0, b.width / 72.0, b.height / 72.0
+
+
+def numbers_on(view: ViewResult, params):
+    """The part numbers of one view: (index, text, tip in view units, offset in inches)."""
+    figure = "perspective" if view.name == "view" else view.name
+    right, up, _ = camera_basis(view.azimuth, view.elevation)
+    turn = stand_up(params)
+    for k, n in enumerate(params.part_numbers):
+        if n.figure == figure:
+            p = turn @ np.asarray(n.at, dtype=float)
+            yield k, n.number, np.array([p @ right, p @ up]), np.asarray(n.offset, dtype=float) / 25.4
+
+
+def lead_line(tip, middle, width, height):
+    """From just beside a number to the spot it names. None if the spot is that close already."""
+    d = np.asarray(tip) - middle
+    half = np.array([width, height]) / 2.0 + LEAD_GAP
+    with np.errstate(divide="ignore"):
+        t = float(np.min(half / np.abs(d)))
+    return None if t >= 1.0 else (middle + t * d, np.asarray(tip))
 
 
 def _draw_view(ax, view: ViewResult, cx, cy, scale, params, label=None):
@@ -1484,6 +1541,15 @@ def _draw_view(ax, view: ViewResult, cx, cy, scale, params, label=None):
     if label:
         ax.text(cx, cy - view.size[1] * scale / 2.0 - 0.12, label, ha="center", va="top",
                 fontsize=LABEL_PT, fontfamily="serif", color="black")
+    for _, text, spot, offset in numbers_on(view, params):
+        tip = tf(spot)
+        x0, y0, w, h = _ink_box(text)
+        middle = tip + offset
+        ax.text(middle[0] - w / 2.0 - x0, middle[1] - h / 2.0 - y0, text, ha="left", va="baseline",
+                fontsize=LABEL_PT, fontfamily="serif", color="black", parse_math=False)
+        lead = lead_line(tip, middle, w, h)
+        if lead is not None:
+            ax.add_collection(LineCollection([np.array(lead)], linewidths=LEAD_PT, zorder=4, **kw))
 
 
 def _save(fig, fmt, dpi):
@@ -1514,6 +1580,8 @@ def _single_scale(prep, extents, params):
 def _standard_angles(params):
     az0, el0 = float(params.view_azimuth), float(params.view_elevation)
     out = [(n, az0 if az is None else az, el0 if el is None else el) for n, az, el in STANDARD_VIEWS]
+    if params.view_set == "main":
+        return [v for v in out if v[0] in MAIN_VIEWS]
     if params.rear_perspective:
         # The opposite corner: it shows how deep recesses in the rear, left and bottom
         # are, which none of the seven views does.
@@ -1565,6 +1633,27 @@ class SheetSet:
     views: list
     scale: float            # inches per part unit
     per_sheet: int
+    labels: list
+    plain_pdf: bytes        # the same sheets without part numbers
+
+    def numbered(self, params) -> "SheetSet":
+        """The same sheets with other part numbers. Nothing is drawn anew, so this is quick."""
+        pdf = self.plain_pdf
+        if params.part_numbers:
+            pdf = _render_sheets_pdf(self.views, self.scale, params, self.per_sheet, self.labels)
+        return replace(self, pdf=pdf)
+
+    def numbers(self, params):
+        """Where each part number lies: its index, view, sheet, tip (x, y) and ink box
+        (left, bottom, width, height), in inches from the bottom left of the sheet."""
+        out = []
+        for i, v in enumerate(self.views):
+            for k, text, spot, offset in numbers_on(v, params):
+                tip = np.array(_sheet_cell(i, self.per_sheet)) + (spot - np.array(v.centre)) * self.scale
+                w, h = _ink_box(text)[2:]
+                x, y = tip + offset - np.array([w, h]) / 2.0
+                out.append(dict(index=k, text=text, view=i, sheet=i // self.per_sheet, tip=tuple(tip), box=(x, y, w, h)))
+        return out
 
     def on_sheet(self, i, x_mm, y_mm):
         """Where a point of view i, in sheet mm from the part's centre, lies:
@@ -1599,9 +1688,45 @@ def draw_sheets(prep: PreparedMesh, params: DrawingParams) -> SheetSet:
         labels = [str(p.figure_label).strip() if p.show_figure_label else None]
     uw = SHEET_W - MARGIN_L - MARGIN_R
     uh = (SHEET_H - MARGIN_T - MARGIN_B - NUMBER_SPACE) / per_sheet - LABEL_SPACE
+    if p.patent_type == "utility":
+        uw, uh = uw - 2 * NUMBER_ROOM[0], uh - 2 * NUMBER_ROOM[1]
     scale = _shared_scale([view_extents(prep, az, el, p) for _, az, el in angles], uw, uh)
     views = _compute_views(prep, angles, p, scale)
-    return SheetSet(_render_sheets_pdf(views, scale, p, per_sheet, labels), angles, views, scale, per_sheet)
+    numbers, p.part_numbers = p.part_numbers, ()
+    plain = _render_sheets_pdf(views, scale, p, per_sheet, labels)
+    p.part_numbers = numbers
+    return SheetSet(plain, angles, views, scale, per_sheet, labels, plain).numbered(p)
+
+
+def _numbered_pictures(sheets: SheetSet, params, fmt):
+    """The figures as on the sheets, with their part numbers: a zip of SVGs, or one PNG."""
+    w = SHEET_W - MARGIN_L - MARGIN_R
+    h = (SHEET_H - MARGIN_T - MARGIN_B - NUMBER_SPACE) / sheets.per_sheet
+    n = len(sheets.views)
+    labels = sheets.labels or [f"FIG. {i + 1}" if params.show_figure_label else None for i in range(n)]
+    if fmt == "png":
+        cols = min(n, 4)
+        rows = math.ceil(n / cols)
+        fig, ax = _new_page(cols * w, rows * h, PREVIEW_DPI)
+        for i, v in enumerate(sheets.views):
+            _draw_view(ax, v, (i % cols + 0.5) * w, (rows - i // cols - 0.5) * h + LABEL_SPACE / 2.0, sheets.scale, params, labels[i])
+        return _save(fig, "png", PREVIEW_DPI)
+    files = []
+    for v, label in zip(sheets.views, labels):
+        fig, ax = _new_page(w, h, 72)
+        _draw_view(ax, v, w / 2.0, (h + LABEL_SPACE) / 2.0, sheets.scale, params, label)
+        files.append(_save(fig, "svg", 72))
+    if params.view_mode != "standard":
+        return files[0]
+    return _zip_figures(sheets.angles, files)
+
+
+def _zip_figures(angles, files):
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        for i, ((name, _, _), data) in enumerate(zip(angles, files), 1):
+            z.writestr(f"FIG_{i}_{name.replace(' ', '_')}.svg", data)
+    return buf.getvalue()
 
 
 def _seen_from(azimuth, elevation):
@@ -1614,7 +1739,7 @@ def _seen_from(azimuth, elevation):
 
 
 def figure_descriptions(params: DrawingParams) -> list[str]:
-    """The sentences that go with the standard set in the text of a design application."""
+    """The sentences that go with the standard set in the text of the application."""
     title = str(params.sheet_title).strip() or "[title of the article]"
     if title[1:2].islower():
         title = title[0].lower() + title[1:]        # it lands in the middle of a sentence
@@ -1623,9 +1748,19 @@ def figure_descriptions(params: DrawingParams) -> list[str]:
     usual = {"front": "front elevational", "rear": "rear elevational", "left side": "left side elevational",
              "right side": "right side elevational", "top": "top plan", "bottom": "bottom plan"}
     out = []
+    if params.patent_type == "utility":
+        for i, (name, az, el) in enumerate(_standard_angles(params), 1):
+            kind = _seen_from(az, el) + " perspective" if name == "rear perspective" else name
+            thing = title if i == 1 else "the " + title.split(" ", 1)[-1] + " of FIG. 1"
+            out.append(f"FIG. {i} is a {kind} view of {thing}")
+        return _as_list(out)
     for i, (name, az, el) in enumerate(_standard_angles(params), 1):
         kind = usual.get(name) or _seen_from(az, el) + " perspective"
         out.append(f"FIG. {i} is a {kind} view " + (f"of {title}, showing the new design" if i == 1 else "thereof"))
+    return _as_list(out)
+
+
+def _as_list(out):
     return [t + (";" if i < len(out) - 2 else "; and" if i == len(out) - 2 else ".") for i, t in enumerate(out)]
 
 
@@ -1673,6 +1808,13 @@ def generate(stl_bytes: bytes, params: DrawingParams, prep: PreparedMesh | None 
         raise ValueError("output_format must be png, svg or pdf")
     prep = prep or prepare_mesh(stl_bytes, params)
 
+    if params.part_numbers and fmt != "pdf":
+        data = _numbered_pictures(draw_sheets(prep, params), params, fmt)
+        if params.view_mode != "standard":
+            return data, MIMETYPES[fmt], f"patent_drawing.{fmt}"
+        return (data, MIMETYPES["png"], "patent_drawings_preview.png") if fmt == "png" else \
+            (data, MIMETYPES["zip"], "patent_drawings_svg.zip")
+
     if params.view_mode != "standard":
         ext = view_extents(prep, params.view_azimuth, params.view_elevation, params)
         scale = _single_scale(prep, ext, params)
@@ -1692,13 +1834,9 @@ def generate(stl_bytes: bytes, params: DrawingParams, prep: PreparedMesh | None 
     if fmt == "svg":
         p.fit = "sphere"
         scale = _single_scale(prep, extents[0], p)
-        zbuf = io.BytesIO()
-        with zipfile.ZipFile(zbuf, "w", zipfile.ZIP_DEFLATED) as z:
-            for i, (n, az, el) in enumerate(angles, 1):
-                v = compute_view(prep, n, az, el, p, scale)
-                label = f"FIG. {i}" if p.show_figure_label else None
-                z.writestr(f"FIG_{i}_{n.replace(' ', '_')}.svg", _render_single(v, scale, p, "svg", label))
-        return zbuf.getvalue(), MIMETYPES["zip"], "patent_drawings_svg.zip"
+        files = [_render_single(compute_view(prep, n, az, el, p, scale), scale, p, "svg",
+                                f"FIG. {i}" if p.show_figure_label else None) for i, (n, az, el) in enumerate(angles, 1)]
+        return _zip_figures(angles, files), MIMETYPES["zip"], "patent_drawings_svg.zip"
 
     scale = _preview_scale(extents)
     views = [compute_view(prep, n, az, el, p, scale) for n, az, el in angles]

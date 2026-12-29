@@ -2,10 +2,13 @@
 app.py — Flask web server for the Patent Drawing Converter.
 """
 
+import copy
 import hashlib
 import io
 import json
+import math
 import os
+import re
 import threading
 import uuid
 from collections import OrderedDict
@@ -17,7 +20,7 @@ from flask_cors import CORS
 load_dotenv()
 
 import drawing_checks
-from patent_drawing import DrawingParams, draw_sheets, figure_descriptions, generate, prepare_mesh
+from patent_drawing import STANDARD_VIEWS, DrawingParams, PartNumber, draw_sheets, figure_descriptions, generate, prepare_mesh
 
 app = Flask(__name__)
 CORS(app, expose_headers=["X-Filename", "X-Notes"])
@@ -36,6 +39,8 @@ BOOL_FIELDS = {"show_figure_label", "rear_perspective"}
 TEXT_FIELDS = {"figure_label": 40, "sheet_title": 60, "sheet_id": 60}      # longest allowed
 CHOICE_FIELDS = {
     "view_mode": {"single", "standard"},
+    "view_set": {"all", "main"},
+    "patent_type": {"design", "utility"},
     "output_format": {"png", "svg", "pdf"},
     "projection": {"orthographic", "perspective", "isometric"},
     "up_axis": {"z", "y"},
@@ -69,6 +74,30 @@ def _prepared(stl_bytes: bytes, params: DrawingParams):
     return prep
 
 
+NUMBERED_FIGURES = {n for n, _, _ in STANDARD_VIEWS} | {"rear perspective"}
+
+
+def _clean_numbers(raw) -> list:
+    """Part numbers from a request. Raises ValueError with a message for the user."""
+    out = []
+    for n in raw[:300] if isinstance(raw, list) else []:
+        text = str(n.get("number", "")).strip() if isinstance(n, dict) else ""
+        if not re.fullmatch(r"[0-9]{1,4}[A-Za-z]?'?", text, re.ASCII):
+            raise BadNumber("A part number is up to four digits, with a letter after them if you like, such as 12 or 12a.")
+        try:
+            at, offset = [float(q) for q in n["at"]], [float(q) for q in n["offset"]]
+        except (KeyError, TypeError, ValueError):
+            raise BadNumber("A part number has no position.") from None
+        if len(at) != 3 or len(offset) != 2 or not all(map(math.isfinite, at + offset)) or n.get("figure") not in NUMBERED_FIGURES:
+            raise BadNumber("A part number has no position.")
+        out.append(dict(number=text, figure=n["figure"], at=at, offset=[min(max(q, -400.0), 400.0) for q in offset]))
+    return out
+
+
+class BadNumber(Exception):
+    """Not a ValueError: those are skipped when settings are read, but a lost number has to be noticed."""
+
+
 def _clean_params(raw: dict) -> dict:
     out = {}
     for k, v in raw.items():
@@ -83,6 +112,8 @@ def _clean_params(raw: dict) -> dict:
                 v = str(v).lower()
                 if v not in CHOICE_FIELDS[k]:
                     continue
+            elif k == "part_numbers":
+                v = _clean_numbers(v)
             elif k in TEXT_FIELDS:
                 v = " ".join("".join(c if c.isprintable() else " " for c in str(v)).split())[:TEXT_FIELDS[k]]
             else:
@@ -124,7 +155,7 @@ def _answer(work):
     """Runs `work`, turning what goes wrong into a JSON error."""
     try:
         return work()
-    except ValueError as e:
+    except (ValueError, BadNumber) as e:
         return jsonify({"error": str(e)}), 400
     except Exception as e:
         app.logger.exception("Error generating patent drawing")
@@ -172,15 +203,61 @@ def new_drawing():
         with _DRAWING:
             prep = _prepared(stl_bytes, params)
             drawing = drawing_checks.Drawing(stl_bytes, params, prep, draw_sheets(prep, params))
-            key = uuid.uuid4().hex
-            _DRAWINGS[key] = drawing
-            while len(_DRAWINGS) > _DRAWINGS_KEPT:
-                _DRAWINGS.popitem(last=False)
-        return jsonify({
-            "id": key, "notes": prep.notes, "steps": drawing.steps(),
-            "sheets": [f"/api/drawings/{key}/sheets/{i + 1}.png" for i in range(len(drawing.pictures))],
-            "descriptions": figure_descriptions(params) if params.view_mode == "standard" else [],
-        })
+        return _keep(drawing)
+    return _answer(work)
+
+
+def _keep(drawing):
+    key, params = uuid.uuid4().hex, drawing.params
+    with _DRAWING:
+        _DRAWINGS[key] = drawing
+        while len(_DRAWINGS) > _DRAWINGS_KEPT:
+            _DRAWINGS.popitem(last=False)
+    return jsonify({
+        "id": key, "notes": drawing.prep.notes, "steps": drawing.steps(), "numbers": drawing.numbers(),
+        "sheets": [f"/api/drawings/{key}/sheets/{i + 1}.png" for i in range(len(drawing.pictures))],
+        "descriptions": figure_descriptions(params) if params.view_mode == "standard" else [],
+    })
+
+
+def _with_numbers(params):
+    """The settings of a drawing with the part numbers of this request."""
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict):
+        raise ValueError("Send the part numbers as JSON.")
+    new = copy.copy(params)
+    new.part_numbers = [PartNumber(**n) for n in _clean_numbers(body.get("part_numbers"))]
+    return new, body
+
+
+@app.route("/api/drawings/<key>/numbers", methods=["POST"])
+def renumber(key):
+    """The same drawing with other part numbers, as a new drawing. JSON: {"part_numbers": [...]}."""
+    old = _drawing(key)
+    def work():
+        params, _ = _with_numbers(old.params)
+        with _DRAWING:
+            drawing = old.numbered(params)
+        return _keep(drawing)
+    return _answer(work)
+
+
+@app.route("/api/drawings/<key>/spot", methods=["POST"])
+def spot(key):
+    """What a click on a sheet points at. JSON: {"sheet": 0, "x": 0.4, "y": 0.3, "number": "10",
+    "part_numbers": [those there already]}. Returns a part number without its number."""
+    old = _drawing(key)
+    def work():
+        params, body = _with_numbers(old.params)
+        try:
+            sheet, x, y = int(body["sheet"]), float(body["x"]), float(body["y"])
+        except (KeyError, TypeError, ValueError):
+            raise ValueError("Send sheet, x and y.") from None
+        if not (0 <= sheet < len(old.pictures) and 0 <= x <= 1 and 0 <= y <= 1):
+            raise ValueError("That is not on a sheet.")
+        here = copy.copy(old)
+        here.params = params
+        return jsonify(here.new_number(sheet, x, y, str(body.get("number", "10"))[:6] or "10"))
     return _answer(work)
 
 

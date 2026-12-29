@@ -15,12 +15,17 @@ Every result is a dict:
 
 from __future__ import annotations
 
+import copy
 import io
 import re
 import threading
 
+import numpy as np
 import pypdfium2 as pdfium
+from PIL import Image
 
+import part_numbers
+from patent_drawing import SHEET_H, SHEET_W
 from readiness import sheet_rules
 
 try:
@@ -30,7 +35,6 @@ except ImportError:         # no ready-made embreex package for this computer
     clarity = None
 
 PICTURE_DPI = 150
-_PDF = threading.Lock()     # pdfium can only be used by one thread at a time
 
 SHEET_TITLES = {
     "size": "US letter sheets", "margins": "Margins are wide enough", "sheet_numbers": "Sheets are numbered",
@@ -55,32 +59,76 @@ def _result(key, title, status, detail="", marks=()):
     return dict(key=key, title=title, status=status, detail=detail, marks=[list(m) for m in marks])
 
 
+def _pictures(pdf):
+    with sheet_rules.PDFIUM:
+        doc = pdfium.PdfDocument(pdf)
+        out = [page.render(scale=PICTURE_DPI / 72.0).to_pil().convert("L") for page in doc]
+        doc.close()
+    return out
+
+
 class Drawing:
     """A set of finished sheets and everything needed to check them."""
 
     def __init__(self, stl_bytes, params, prep, sheets):
-        self.stl, self.params, self.sheets = stl_bytes, params, sheets
+        self.stl, self.params, self.prep, self.sheets = stl_bytes, params, prep, sheets
+        self._known = {}            # results that part numbers cannot change
         self.rough, self.single = prep.smoothed, params.view_mode != "standard"
         self.edge_deg = float(params.crease_angle_deg)
         self._reference, self._lock = None, threading.Lock()
-        with _PDF:
-            doc = pdfium.PdfDocument(sheets.pdf)
-            self.pictures = []
-            for page in doc:
-                buf = io.BytesIO()
-                page.render(scale=PICTURE_DPI / 72.0).to_pil().convert("L").save(buf, "PNG")
-                self.pictures.append(buf.getvalue())
-            doc.close()
+        plain = _pictures(sheets.plain_pdf)
+        self.inks = [np.asarray(q) < 160 for q in plain]        # the sheets without part numbers
+        self._show(plain if sheets.pdf is sheets.plain_pdf else _pictures(sheets.pdf))
+
+    def _show(self, pictures):
+        self.pictures = []
+        for picture in pictures:
+            buf = io.BytesIO()
+            picture.save(buf, "PNG")
+            self.pictures.append(buf.getvalue())
+
+    def numbered(self, params):
+        """The same drawing with the part numbers in `params`."""
+        out = copy.copy(self)
+        out.params = params
+        out.sheets = self.sheets.numbered(params)
+        out._show(_pictures(out.sheets.pdf))
+        return out
+
+    def numbers(self):
+        """Where each part number is, as shares of the sheet from the left and from the top."""
+        w, h = SHEET_W, SHEET_H
+        return [dict(index=n["index"], sheet=n["sheet"], tip=[n["tip"][0] / w, 1 - n["tip"][1] / h],
+                     box=[n["box"][0] / w, 1 - (n["box"][1] + n["box"][3]) / h, n["box"][2] / w, n["box"][3] / h])
+                for n in self.sheets.numbers(self.params)]
+
+    def new_number(self, sheet, x, y, text):
+        """The spot behind a click, given as shares of the sheet, and a free place for the number."""
+        i, spot = part_numbers.find_spot(self.sheets, self.prep, self.params, sheet, x * SHEET_W, (1 - y) * SHEET_H)
+        offset = part_numbers.place_number(self.sheets, self.params, self.inks[sheet], i, spot, text)
+        name = self.sheets.views[i].name
+        return dict(figure="perspective" if name == "view" else name, at=spot.tolist(), offset=offset.tolist())
 
     def steps(self):
         """What to pass to check(), quickest and most telling first."""
+        numbers = ["numbers"] if self.sheets.numbers(self.params) else []
         if clarity is None:
-            return ["sheets", "unavailable"]
+            return [*numbers, "sheets", "unavailable"]
         figures = [] if self.rough else [f"figure-{i + 1}" for i in range(len(self.sheets.views))]
-        return ["sheets", *figures, "clarity"] + (["rough"] if self.rough else [])
+        # Whether the views explain every surface is what design examiners object to. A utility
+        # drawing has to show what the claims name, which only a person can judge.
+        clear = ["clarity"] if self.params.patent_type == "design" else []
+        return [*numbers, "sheets", *figures, *clear] + (["rough"] if self.rough else [])
 
     def check(self, step):
         """Results of one step. Those of the figure steps share their keys: the worst one counts."""
+        if step == "numbers":
+            return self._numbers()
+        if step not in self._known:
+            self._known[step] = self._run(step)
+        return copy.deepcopy(self._known[step])
+
+    def _run(self, step):
         if step == "sheets":
             return self._sheet_rules()
         if step == "clarity":
@@ -100,10 +148,25 @@ class Drawing:
             return self._reference
 
     def _sheet_rules(self):
-        with _PDF:
-            rules = sheet_rules.check_pdf(self.sheets.pdf, single=self.single)
+        rules = sheet_rules.check_pdf(self.sheets.plain_pdf, single=self.single, names=[a[0] for a in self.sheets.angles])
         return [_result(r.key, SHEET_TITLES[r.key], "pass" if r.ok else "fail",
                         "" if r.ok else re.sub(r"^(.)", lambda m: m[1].upper(), r.detail)) for r in rules]
+
+    def _numbers(self):
+        found = part_numbers.find_mistakes(self.sheets, self.prep, self.params, self.inks)
+        middle = lambda n: [n["sheet"], (n["box"][0] + n["box"][2] / 2) / SHEET_W, 1 - (n["box"][1] + n["box"][3] / 2) / SHEET_H]
+        tip = lambda n: [n["sheet"], n["tip"][0] / SHEET_W, 1 - n["tip"][1] / SHEET_H]
+        out = []
+        for key, title, advice, mark in (
+                ("clash", "Part numbers stand on clear paper", "touching a line, another number or the margin. Drag it to white space.", middle),
+                ("crossing", "Lead lines don't cross each other", "with crossing lead lines. Drag one of them.", middle),
+                ("hidden", "Part numbers point at something in sight", "pointing at a spot that this view hides. Remove it, or place it again.", tip)):
+            bad = found[key]
+            where = sorted({f"{n['text']}" + ("" if self.single else f" in FIG. {n['view'] + 1}") for n in bad})
+            out.append(_result(key, title, "fail" if bad else "pass", f"{', '.join(where)}: {advice}" if bad else "", map(mark, bad)))
+        small = sheet_rules.small_numbers(self.sheets.pdf, [n["text"] for n in self.sheets.numbers(self.params)])
+        out.append(_result("number_height", "Part numbers are large enough", "fail" if small else "pass", small))
+        return out
 
     def _lines(self, i):
         view, (name, az, el) = self.sheets.views[i], self.sheets.angles[i]
