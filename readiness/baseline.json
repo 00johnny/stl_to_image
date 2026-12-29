@@ -1,12 +1,10 @@
 {
  "Anatomical heart": {
   "error": null,
-  "false_mm": 0,
-  "missing_mm": 0,
-  "rules": [
-   "specks",
-   "specks (shaded)"
-  ]
+  "false_mm": 40.5,
+  "missing_mm": 38.9,
+  "rules": [],
+  "unshaded_mm2": 79.7
  },
  "Auger screw": {
   "error": null,
@@ -114,19 +112,17 @@
  },
  "Mouse skull": {
   "error": null,
-  "false_mm": 0,
-  "missing_mm": 0,
-  "rules": [
-   "specks",
-   "specks (shaded)"
-  ],
-  "unclear_mm2": 291.1
+  "false_mm": 2.0,
+  "missing_mm": 84.8,
+  "rules": [],
+  "unclear_mm2": 253.0
  },
  "Nameplate": {
   "error": null,
   "false_mm": 0,
   "missing_mm": 0,
-  "rules": []
+  "rules": [],
+  "unclear_mm2": 5.0
  },
  "Night light cover": {
   "error": null,
@@ -165,6 +161,12 @@
   "missing_mm": 0,
   "rules": []
  },
+ "Scanned block": {
+  "error": null,
+  "false_mm": 51.5,
+  "missing_mm": 0,
+  "rules": []
+ },
  "Shallow steps": {
   "error": null,
   "false_mm": 0,
@@ -173,13 +175,10 @@
  },
  "Simulated scan": {
   "error": null,
-  "false_mm": 0,
+  "false_mm": 53.7,
   "missing_mm": 0,
-  "rules": [
-   "specks",
-   "specks (shaded)"
-  ],
-  "unclear_mm2": 29.1
+  "rules": [],
+  "unclear_mm2": 125.3
  },
  "Slanted assembly": {
   "error": null,
@@ -191,10 +190,7 @@
   "error": null,
   "false_mm": 0,
   "missing_mm": 0,
-  "rules": [
-   "specks",
-   "specks (shaded)"
-  ]
+  "rules": []
  },
  "Toy gearbox": {
   "error": null,

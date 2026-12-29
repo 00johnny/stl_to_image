@@ -60,12 +60,12 @@ def check_part(part, engine_path=ENGINE, picture_dir=None, shaded=True):
         views = [pd.compute_view(prep, n, az, el, params, scale) for n, az, el in angles]
         out["seconds_to_draw"] = round(time.time() - t0, 1)
 
-        ref, shots = Reference(stl), []
+        ref, shots = Reference(part.truth() if part.truth else stl, centre_of=stl), []
         find = lambda found: [[n, *(round(q, 1) for q in rest)] for n, *rest in found]
         out["unclear"] = find(clarity.unclear_depths(ref, angles, scale, part.edge_deg))
         for (n, az, el), v in zip(angles, views):
             lines = v.outline + v.detail
-            c = check_view(ref, n, az, el, lines, scale, part.edge_deg, part.min_step)
+            c = check_view(ref, n, az, el, lines, scale, part.edge_deg, part.min_step, part.rough, part.tolerance_mm)
             out["views"].append(dict(
                 name=n, ok=c.ok, expected_mm=round(c.expected_mm, 1), missing_mm=round(c.missing_mm, 2),
                 false_mm=round(c.false_mm, 2), missing=[[round(q, 2) for q in m] for m in c.missing],

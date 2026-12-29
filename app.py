@@ -17,7 +17,7 @@ load_dotenv()
 from patent_drawing import DrawingParams, generate, prepare_mesh
 
 app = Flask(__name__)
-CORS(app, expose_headers=["X-Filename"])
+CORS(app, expose_headers=["X-Filename", "X-Notes"])
 
 app.config["SECRET_KEY"] = os.getenv("SECRET_KEY", "dev-secret-change-me")
 app.config["MAX_CONTENT_LENGTH"] = int(os.getenv("MAX_UPLOAD_MB", 300)) * 1024 * 1024
@@ -35,6 +35,7 @@ CHOICE_FIELDS = {
     "output_format": {"png", "svg", "pdf"},
     "projection": {"orthographic", "perspective", "isometric"},
     "up_axis": {"z", "y"},
+    "smoothing": {"auto", "on", "off"},
     "shading": {"none", "contour", "hatch", "stipple"},
     "fit": {"sphere", "tight"},
 }
@@ -52,7 +53,7 @@ _MESH_CACHE_SIZE = int(os.getenv("MESH_CACHE_SIZE", 2))
 
 
 def _prepared(stl_bytes: bytes, params: DrawingParams):
-    key = hashlib.sha1(stl_bytes).hexdigest() + f"|{params.up_axis}|{params.model_rotation_deg}"
+    key = hashlib.sha1(stl_bytes).hexdigest() + f"|{params.up_axis}|{params.model_rotation_deg}|{params.smoothing}"
     prep = _MESH_CACHE.get(key)
     if prep is None:
         prep = prepare_mesh(stl_bytes, params)
@@ -130,7 +131,8 @@ def generate_route():
     params = DrawingParams.from_dict(_clean_params(params_dict))
 
     try:
-        data, mimetype, filename = generate(stl_bytes, params, prep=_prepared(stl_bytes, params))
+        prep = _prepared(stl_bytes, params)
+        data, mimetype, filename = generate(stl_bytes, params, prep=prep)
     except ValueError as e:
         return jsonify({"error": str(e)}), 400
     except Exception as e:
@@ -139,6 +141,7 @@ def generate_route():
 
     resp = send_file(io.BytesIO(data), mimetype=mimetype, as_attachment=False, download_name=filename)
     resp.headers["X-Filename"] = filename
+    resp.headers["X-Notes"] = json.dumps(prep.notes)      # what was done to a rough surface, if anything
     return resp
 
 

@@ -12,6 +12,9 @@ repeatable.
 - **Standard design-patent set** — perspective, front, rear, left, right, top
   and bottom, all orthographic and all at one shared scale. A second perspective
   from behind and below (FIG. 8) shows how deep recesses on those sides are.
+- **Rough scans cleaned up** — a surface that is rough like a 3D scan is smoothed
+  before drawing. Other files are not touched. No point moves by more than about a
+  line's width, and the page says what was done and where shallow detail may be lost.
 - **Vector output** — PDF sheets (US letter, USPTO margins) or one SVG per
   figure, editable in Inkscape / Illustrator. PNG for previews.
 - **Optional surface shading** — off by default. `contour` draws lines that
@@ -45,6 +48,7 @@ activate the environment with `source venv/bin/activate` (Windows:
     python patent_drawing.py part.stl --no-rear-perspective   # only the usual 7 views
     python patent_drawing.py part.stl --views single --azimuth 45 --elevation 30 --format png
     python patent_drawing.py part.stl --up y --rotate 90      # fix orientation
+    python patent_drawing.py part.stl --smoothing off         # draw a rough scan exactly as it is
     python patent_drawing.py part.stl --shading contour       # lines that follow the surface
 
 Orientation: Z is "up" and the front view looks at the model along +Y. If your
@@ -59,6 +63,7 @@ STL is oriented differently use `--up y` and/or `--rotate 90|180|270`
 | `hlr_resolution` | Depth-buffer size used for the visibility test. Raise (up to 6000) for very fine detail. |
 | `line_width_outline` / `line_width_detail` | Weight in points of the outside outline and of every edge inside it. Inside edges get thinner on their own where they are packed closely, such as small lettering. |
 | `rear_perspective` | Adds FIG. 8, the view from the opposite corner. On by default. |
+| `smoothing` | `auto` smooths only surfaces that are rough like a scan, `on` always, `off` never. |
 | `shading` | `none`, `contour`, `hatch` or `stipple`. |
 | `hatch_spacing` | Widest gap between shading lines in points (`--shading-spacing`). Lower = darker. |
 | `light_azimuth` / `light_elevation` | Where the light comes from. The default is the upper left at 45°. |

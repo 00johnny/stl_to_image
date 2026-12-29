@@ -2,7 +2,8 @@
 patent_drawing.py — Convert STL files to patent-style line drawings.
 
 Pipeline (all geometry, no AI, fully deterministic):
-  1. Load STL -> trimesh, build edge adjacency once
+  1. Load STL -> trimesh, build edge adjacency once. If the surface is rough, as in
+     a 3D scan, smooth it within the width of a line; crisp parts are left alone
   2. For each view: project vertices (orthographic by default)
   3. Classify edges: silhouette (front/back boundary), crease (sharp angle),
      open/non-manifold boundary
@@ -60,6 +61,7 @@ class DrawingParams:
         # Model orientation
         up_axis: str = "z",                # which STL axis points up: "z" or "y"
         model_rotation_deg: float = 0.0,   # spin about the up axis to choose the "front"
+        smoothing: str = "auto",           # "auto": only surfaces rough like a scan; "on" or "off"
         # Lines
         line_width_outline: float = 1.2,   # pt — outside of the object
         line_width_detail: float = 0.7,    # pt — every edge inside it
@@ -134,6 +136,9 @@ class PreparedMesh:
     adj_angles: np.ndarray      # (A,) angle between the two face normals
     odd_edges: np.ndarray       # (B,2) edges with 1 or 3+ faces (open / non-manifold)
     smooth_cache: dict = field(default_factory=dict)   # crease angle -> SmoothSurface
+    smoothed: bool = False      # a rough surface was smoothed
+    even_normals: np.ndarray | None = None     # its averaged face directions, free of the bumps still left in it
+    notes: list = field(default_factory=list)          # what the user should know about that, in words
 
 
 def prepare_mesh(stl_bytes: bytes, params: DrawingParams) -> PreparedMesh:
@@ -192,12 +197,201 @@ def prepare_mesh(stl_bytes: bytes, params: DrawingParams) -> PreparedMesh:
     adj_angles = np.arccos(np.clip(dots, -1.0, 1.0))
     odd_edges = E[order[start[count != 2]]]
 
-    return PreparedMesh(
+    prep = PreparedMesh(
         vertices=V, faces=F, face_normals=n, centroids=tri.mean(axis=1),
         radius=float(np.linalg.norm(V, axis=1).max()),
         adj_faces=adj_faces, adj_edges=adj_edges, adj_angles=adj_angles,
         odd_edges=odd_edges,
     )
+    mode = str(params.smoothing).lower()
+    if mode == "on" or (mode != "off" and is_rough(prep)):
+        prep = smooth_rough_surface(prep)
+    return prep
+
+
+def _surface_normals(prep: PreparedMesh) -> np.ndarray:
+    return prep.face_normals if prep.even_normals is None else prep.even_normals
+
+
+def _towards(prep, facing, back):
+    """Which faces to treat as facing the viewer when their surface normals are used."""
+    return facing if prep.even_normals is None else prep.even_normals @ back > 0.0
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Rough surfaces, such as 3D scans
+# ─────────────────────────────────────────────────────────────────────────────
+
+ROUGH_SHARE = 0.1       # loose edge ends per sharp edge. Test parts: scans 0.22 to 0.42, others up to 0.04
+ROUGH_ENDS = 100        # and at least this many loose ends
+SMOOTH_MOVE = 0.004     # of the part's radius; no point moves further. About a line's width on the sheet
+SMOOTH_REACH = 0.008    # of the part's radius; bumps up to about this size are averaged out
+SMOOTH_KEEP = 0.35      # change of normal beyond which two faces hardly influence each other
+FAINT_DEG = 8.0         # a slope this steep against its surroundings, with no line near it, is a faint edge
+FAINT_LENGTH = 0.1      # of the part's radius; shorter faint edges are not worth a warning
+LOOSE_BIT = 0.03        # of the part's radius; separate bits smaller than this are scanner dust
+ROUGH_MIN_MM = 1.0      # on a smoothed part, loose lines shorter than this on the sheet are left out
+
+
+def is_rough(prep: PreparedMesh) -> bool:
+    """Whether the surface is covered in random bumps. On a designed part sharp edges run
+    on until they meet others. On a scan they start and stop anywhere. The rougher it is,
+    the steeper the bumps, and at a low angle those would all run together."""
+    for deg in (25.0, 40.0, 55.0):
+        edges = np.concatenate([prep.adj_edges[prep.adj_angles > math.radians(deg)], prep.odd_edges])
+        loose = int((np.bincount(edges.ravel(), minlength=1) == 1).sum())
+        if loose >= ROUGH_ENDS and loose > ROUGH_SHARE * len(edges):
+            return True
+    return False
+
+
+def _face_shape(V, F):
+    tri = V[F]
+    n = np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0])
+    area = np.linalg.norm(n, axis=1)
+    return n / np.maximum(area, 1e-300)[:, None], area, tri
+
+
+def _without_loose_bits(prep: PreparedMesh):
+    """Leaves out tiny separate bits. Returns the mesh and how many there were."""
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
+
+    V, F = prep.vertices, prep.faces
+    a, b = np.concatenate([F[:, :2], F[:, 1:]]).T
+    n, body = connected_components(coo_matrix((np.ones(len(a), dtype=np.int8), (a, b)), shape=(len(V), len(V))), directed=False)
+    lo, hi = np.full((n, 3), np.inf), np.full((n, 3), -np.inf)
+    np.minimum.at(lo, body, V)
+    np.maximum.at(hi, body, V)
+    tiny = np.linalg.norm(hi - lo, axis=1) < LOOSE_BIT * prep.radius
+    drop = tiny[body[F[:, 0]]]
+    area = _face_shape(V, F)[1]
+    if not drop.any() or area[drop].sum() > 0.01 * area.sum():     # too much to be dust
+        return prep, 0
+    new = np.cumsum(~drop) - 1
+    inside = ~drop[prep.adj_faces[:, 0]]
+    used, small = np.unique(F[~drop], return_inverse=True)
+    at = np.zeros(len(V), dtype=np.int64)
+    at[used] = np.arange(len(used))
+    return PreparedMesh(
+        vertices=V[used], faces=small.reshape(-1, 3), face_normals=prep.face_normals[~drop], centroids=prep.centroids[~drop],
+        radius=float(np.linalg.norm(V[used], axis=1).max()), adj_faces=new[prep.adj_faces[inside]],
+        adj_edges=at[prep.adj_edges[inside]], adj_angles=prep.adj_angles[inside],
+        odd_edges=at[prep.odd_edges[~tiny[body[prep.odd_edges[:, 0]]]]]), int(tiny[np.unique(body[F[:, 0]])].sum())
+
+
+def _spread(N, area, adj_faces, weight, times):
+    """Average each face's direction with that of its neighbours, `times` over."""
+    from scipy.sparse import coo_matrix
+    a, b = adj_faces.T
+    M = coo_matrix((np.r_[weight * area[b], weight * area[a]], (np.r_[a, b], np.r_[b, a])), shape=(len(N), len(N))).tocsr()
+    for _ in range(times):
+        N = N * area[:, None] + M @ N
+        N /= np.maximum(np.linalg.norm(N, axis=1), 1e-300)[:, None]
+    return N
+
+
+def _faint_edges(prep, was_sharp, edge):
+    """Sides of the part with edges that show in the averaged surface and were sharp in the
+    file, but are too shallow against the roughness to get a line."""
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
+    from scipy.spatial import cKDTree
+
+    N, area, _ = _face_shape(prep.vertices, prep.faces)
+    even = np.ones(len(prep.adj_faces))
+    rounds = lambda reach: int(np.clip((reach * prep.radius / (0.6 * edge)) ** 2, 1, 200))
+    fine, broad = (_spread(N, area, prep.adj_faces, even, rounds(q)) for q in (0.012, 0.04))
+    sharp = np.zeros(len(N), dtype=bool)
+    sharp[prep.adj_faces[was_sharp].ravel()] = True
+    at = np.flatnonzero(sharp & (np.einsum("ij,ij->i", fine, broad) < math.cos(math.radians(FAINT_DEG))))
+    drawn = np.concatenate([prep.adj_edges[_crease_edges(prep, 25.0)], prep.odd_edges])
+    if len(drawn) and len(at):
+        near = 0.04 * prep.radius
+        at = at[np.isinf(cKDTree(prep.vertices[drawn].mean(axis=1)).query(prep.centroids[at], distance_upper_bound=near)[0])]
+    if len(at) == 0:
+        return []
+    p = prep.centroids[at]
+    pair = cKDTree(p).query_pairs(0.03 * prep.radius, output_type="ndarray")
+    n, group = connected_components(coo_matrix((np.ones(len(pair)), (pair[:, 0], pair[:, 1])), shape=(len(at), len(at))), directed=False)
+    sides = []
+    for g in range(n):
+        m = group == g
+        if np.linalg.norm(np.ptp(p[m], axis=0)) > FAINT_LENGTH * prep.radius:
+            v = broad[at[m]].mean(axis=0)
+            k = int(np.argmax(np.abs(v)))
+            sides.append((("left side", "right side"), ("front", "rear"), ("bottom", "top"))[k][int(v[k] > 0)])
+    return sorted(set(sides), key=sides.count, reverse=True)
+
+
+def smooth_rough_surface(prep: PreparedMesh) -> PreparedMesh:
+    """Average out bumps while keeping edges: each face takes on the direction of its
+    neighbours, except of those that clearly face another way, and the corners are then
+    moved to fit. Nothing moves further than SMOOTH_MOVE, and open edges stay put."""
+    prep, bits = _without_loose_bits(prep)
+    F, start = prep.faces, prep.vertices
+    nv, limit = len(start), SMOOTH_MOVE * prep.radius
+    a, b = prep.adj_faces.T
+    corner = F.ravel()
+    count = np.maximum(np.bincount(corner, minlength=nv), 1)
+    fixed = np.zeros(nv, dtype=bool)
+    fixed[prep.odd_edges.ravel()] = True
+    d = start[prep.adj_edges[:, 0]] - start[prep.adj_edges[:, 1]]
+    edge = max(float(np.median(np.linalg.norm(d, axis=1))) if len(d) else 0.0, 1e-12)
+    rounds = int(np.clip((SMOOTH_REACH * prep.radius / (0.6 * edge)) ** 2, 3, 60))
+
+    V = start
+    for _ in range(2):
+        N, area, _ = _face_shape(V, F)
+        guide = _spread(N, area, prep.adj_faces, np.ones(len(a)), max(2, rounds // 3))
+        near = np.exp(-((guide[a] - guide[b]) ** 2).sum(axis=1) / (2.0 * SMOOTH_KEEP ** 2))
+        N = _spread(N, area, prep.adj_faces, near, rounds)
+        for _ in range(12):
+            tri = V[F]
+            off = np.einsum("ij,ij->i", N, tri.mean(axis=1))[:, None] - np.einsum("ijk,ik->ij", tri, N)
+            pull = (off[:, :, None] * N[:, None, :]).reshape(-1, 3)
+            step = np.stack([np.bincount(corner, pull[:, k], nv) for k in range(3)], axis=1) / count[:, None]
+            step[fixed] = 0.0
+            move = V + step - start
+            far = np.linalg.norm(move, axis=1)
+            V = start + move * np.minimum(1.0, limit / np.maximum(far, 1e-300))[:, None]
+
+    dots = np.einsum("ij,ij->i", N[a], N[b])
+    out = PreparedMesh(
+        vertices=V, faces=F, face_normals=_face_shape(V, F)[0], even_normals=N, centroids=V[F].mean(axis=1), radius=prep.radius, adj_faces=prep.adj_faces,
+        adj_edges=prep.adj_edges, adj_angles=np.arccos(np.clip(dots, -1.0, 1.0)), odd_edges=prep.odd_edges, smoothed=True)
+    moved = float(np.linalg.norm(V - start, axis=1).max())
+    out.notes.append("This surface is rough, like a 3D scan, so it was smoothed before drawing. "
+                     f"No point moved by more than {moved:.2g} (in the units of the file), about {50 * moved / prep.radius:.1g}% of the part's size.")
+    if bits:
+        out.notes.append(f"{bits} loose speck{'s' if bits > 1 else ''} beside the part {'were' if bits > 1 else 'was'} left out.")
+    faint = _faint_edges(out, prep.adj_angles > math.radians(25.0), edge)
+    if faint:
+        names = faint[0] if len(faint) == 1 else ", ".join(faint[:-1]) + " and " + faint[-1]
+        out.notes.append(f"Check the {names}: there are edges there so shallow that they could not be told "
+                         "from the roughness, and they may be missing from the drawing.")
+    return out
+
+
+def _crease_edges(prep: PreparedMesh, crease_deg: float) -> np.ndarray:
+    """Which edges are sharp enough to draw. Smoothing rounds an edge a little, and by
+    different amounts along its length, so there a line that starts at a sharp place runs
+    on for as long as the edge is half as sharp."""
+    sharp = prep.adj_angles > math.radians(crease_deg)
+    if not prep.smoothed or not sharp.any():
+        return sharp
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
+
+    weak = np.flatnonzero(prep.adj_angles > math.radians(crease_deg) / 2.0)
+    n = len(prep.vertices)
+    a, b = prep.adj_edges[weak].T
+    line = connected_components(coo_matrix((np.ones(len(weak), dtype=np.int8), (a, b)), shape=(n, n)), directed=False)[1][a]
+    keep = np.zeros(n, dtype=bool)
+    keep[line[sharp[weak]]] = True
+    out = sharp.copy()
+    out[weak] = keep[line]
+    return out
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -332,7 +526,7 @@ def _visible_segments(ax, ay, az, bx, by, bz, zbuf, zdil, eps, zone, slopes, smo
     return the visible runs as (S,2,2) pixel segments, their source edge index and
     whether they lie in `zone` (a boolean image). `slopes` (E,2,2) is the depth
     gradient of the two faces beside each edge, NaN where there is none to use.
-    `smooth(x, y, nx, ny)` tells where the picture shows no change across a line. Runs are split where that changes."""
+    `smooth(x, y, nx, ny, edge)` tells where the picture shows no change across a line. Runs are split where that changes."""
     H, W = zdil.shape
     n = np.maximum(1, np.ceil(np.hypot(bx - ax, by - ay))).astype(np.int64)
     out_seg, out_edge, out_zone = [], [], []
@@ -364,7 +558,7 @@ def _visible_segments(ax, ay, az, bx, by, bz, zbuf, zdil, eps, zone, slopes, smo
         shown = np.flatnonzero(vis)
         ex, ey = (bx - ax)[eid[shown]], (by - ay)[eid[shown]]
         long = np.maximum(np.hypot(ex, ey), 1e-9)
-        vis[shown] &= ~smooth(x[shown], y[shown], -ey / long, ex / long)
+        vis[shown] &= ~smooth(x[shown], y[shown], -ey / long, ex / long, eid[shown])
         inz = zone[iy, ix]
 
         # The depth test is a pixel or two generous, so a hidden edge shows for a
@@ -414,11 +608,12 @@ def _smooth_test(zbuf, ids, normals, slope, eps, max_angle_deg):
     """Returns a test for places where a line would run across an unbroken surface:
     where separate bodies sit level with each other, a mesh is torn or stitched badly,
     or a sliver of a triangle points the wrong way. The surface has to carry on
-    smoothly through every pixel from one side of the line to the other."""
+    smoothly through every pixel from one side of the line to the other. `eps` gives, for
+    each edge, the step in depth that still counts as level."""
     H, W = ids.shape
     cos = math.cos(math.radians(max_angle_deg))
 
-    def joined(a, b):
+    def joined(a, b, eps):
         fa, fb = ids[a], ids[b]
         dx, dy = b[1] - a[1], b[0] - a[0]
         g = (slope[fa] + slope[fb]) / 2.0       # exact on a flat face, close on a curved one
@@ -426,7 +621,7 @@ def _smooth_test(zbuf, ids, normals, slope, eps, max_angle_deg):
         turn = np.einsum("ij,ij->i", normals[fa], normals[fb])
         return (fa >= 0) & (fb >= 0) & (np.abs(step) <= eps) & (turn >= cos)
 
-    def test(x, y, nx, ny):
+    def test(x, y, nx, ny, edge):
         out = np.ones(len(x), dtype=bool)
         left = np.arange(len(x))
         at = lambda i, d: (np.clip((y[i] + d * ny[i]).astype(np.int64), 0, H - 1),
@@ -434,7 +629,7 @@ def _smooth_test(zbuf, ids, normals, slope, eps, max_angle_deg):
         reach = (-2.0, -1.0, -0.5, 0.0, 0.5, 1.0, 2.0)
         with np.errstate(invalid="ignore"):
             for d0, d1 in [(-2.0, 2.0)] + list(zip(reach[:-1], reach[1:])):
-                ok = joined(at(left, d0), at(left, d1))
+                ok = joined(at(left, d0), at(left, d1), eps[edge[left]])
                 out[left[~ok]] = False
                 left = left[ok]
         return out
@@ -749,7 +944,7 @@ def _smooth_surface(prep: PreparedMesh, crease_deg: float) -> SmoothSurface:
         g = coo_matrix((np.ones(len(a), dtype=np.int8), (a, b)), shape=(n, n))
         return connected_components(g, directed=False)
 
-    V, F, N = prep.vertices, prep.faces, prep.face_normals
+    V, F, N = prep.vertices, prep.faces, _surface_normals(prep)
     nf = len(F)
     smooth = prep.adj_angles <= math.radians(crease_deg)
     fa, fb = prep.adj_faces[smooth].T
@@ -896,7 +1091,7 @@ def _contour_fields(prep, sx, sy, depth, facing, basis, params, origin, s, W, H,
     r, u, c = basis
     cam = np.stack([r, u, c], axis=1)
     F = prep.faces[used]
-    sign = np.where(facing[used], 1.0, -1.0)
+    sign = np.where(_towards(prep, facing, c)[used], 1.0, -1.0)
     ncorner = (surf.corner_normals[used] @ cam) * sign[:, None, None]
     la, le = math.radians(params.light_azimuth), math.radians(params.light_elevation)
     light = np.array([math.cos(le) * math.cos(la), math.cos(le) * math.sin(la), math.sin(le)])
@@ -1184,7 +1379,7 @@ def compute_view(prep: PreparedMesh, name: str, az: float, el: float,
     # depth buffer, not face direction, decides what is visible.
     f0, f1 = prep.adj_faces[:, 0], prep.adj_faces[:, 1]
     sil = facing[f0] != facing[f1]
-    crease = ~sil & (prep.adj_angles > math.radians(float(params.crease_angle_deg)))
+    crease = ~sil & _crease_edges(prep, float(params.crease_angle_deg))
     edges = np.concatenate([prep.adj_edges[sil], prep.odd_edges, prep.adj_edges[crease]])
     n_outline = int(sil.sum()) + len(prep.odd_edges)
 
@@ -1199,19 +1394,27 @@ def compute_view(prep: PreparedMesh, name: str, az: float, el: float,
     slopes[:int(sil.sum())] = slope[prep.adj_faces[sil]]
     slopes[n_outline:] = slope[prep.adj_faces[crease]]
 
-    seen_normals = np.where(facing[:, None], prep.face_normals, -prep.face_normals)    # whichever way faces are wound
+    normals = _surface_normals(prep)
+    seen_normals = np.where(_towards(prep, facing, basis[2])[:, None], normals, -normals)    # whichever way faces are wound
     cross, meet = _crossings(px, py, depth, prep.faces, seen_normals, prep.adj_faces, ids, float(params.crease_angle_deg))
     slopes = np.concatenate([slopes, slope[meet]])
     A = np.concatenate([np.stack([px, py, depth], axis=1)[edges[:, 0]], cross[:, 0]])
     B = np.concatenate([np.stack([px, py, depth], axis=1)[edges[:, 1]], cross[:, 1]])
     # Only the outside of the object gets the heavy line. Edges inside it, even
     # where one part hides another, are drawn as detail.
+    level = np.full(len(A), eps)
+    if prep.smoothed:       # a fold no higher than smoothing may move things is no fold
+        folds = np.ones(len(A), dtype=bool)
+        folds[int(sil.sum()):n_outline] = False         # but an open edge is an edge
+        level[folds] = max(eps, SMOOTH_MOVE * 0.5 * float(np.ptp(depth)))
     segs, src, outside = _visible_segments(*A.T, *B.T, zbuf, zdil, eps,
                                            _around_object(zbuf), slopes,
-                                           _smooth_test(zbuf, ids, seen_normals, slope, eps,
+                                           _smooth_test(zbuf, ids, seen_normals, slope, level,
                                                         float(params.crease_angle_deg) / 2.0))
     is_outline = (src < n_outline) & outside
     min_len = float(params.min_line_px)
+    if prep.smoothed:
+        min_len = max(min_len, ROUGH_MIN_MM / 25.4 / inches_per_unit * s)
     to_units = lambda p: (p - pad) / s + np.array([xmin, ymin])
     so, sd = segs[is_outline], segs[~is_outline]
     outline = [to_units(c) for c in _chain(so, min_len, _node_keys(sd))]
@@ -1446,6 +1649,8 @@ def main(argv=None):
     ap.add_argument("--no-rear-perspective", action="store_true", help="leave out FIG. 8, seen from behind and below")
     ap.add_argument("--rotate", type=float, default=0.0, help="spin model about the up axis (deg)")
     ap.add_argument("--crease", type=float, default=25.0)
+    ap.add_argument("--smoothing", choices=["auto", "on", "off"], default="auto",
+                    help="auto: smooth surfaces that are rough like a 3D scan; off: draw the file exactly as it is")
     ap.add_argument("--shading", choices=["none", "contour", "hatch", "stipple"], default="none",
                     help="contour: lines that follow the surface; hatch: straight lines at one angle")
     ap.add_argument("--shading-spacing", type=float, default=5.0,
@@ -1454,16 +1659,20 @@ def main(argv=None):
     a = ap.parse_args(argv)
 
     params = DrawingParams(view_mode=a.views, output_format=a.format, view_azimuth=a.azimuth,
-                           view_elevation=a.elevation, rear_perspective=not a.no_rear_perspective, up_axis=a.up, model_rotation_deg=a.rotate,
+                           view_elevation=a.elevation, rear_perspective=not a.no_rear_perspective, up_axis=a.up, smoothing=a.smoothing, model_rotation_deg=a.rotate,
                            crease_angle_deg=a.crease, shading=a.shading,
                            hatch_spacing=a.shading_spacing, hlr_resolution=a.resolution)
     t0 = time.time()
     with open(a.stl, "rb") as f:
-        data, _, name = generate(f.read(), params)
+        stl = f.read()
+    prep = prepare_mesh(stl, params)
+    data, _, name = generate(stl, params, prep)
     out = a.output or name
     with open(out, "wb") as f:
         f.write(data)
     print(f"Wrote {out} ({len(data) / 1024:.0f} KB) in {time.time() - t0:.1f}s")
+    for note in prep.notes:
+        print("Note:", note)
 
 
 if __name__ == "__main__":
