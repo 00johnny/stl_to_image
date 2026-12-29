@@ -20,7 +20,7 @@ two neighbouring rays land on surfaces that do not join smoothly. This shares no
 with `patent_drawing.py`, so one method catches the mistakes of the other. A line may
 be 0.27 mm out of place, about its own width. An error counts once it is 1 mm long on
 the printed sheet. A misplaced triangle under 0.1 mm wide on the sheet, with the same
-surface on both sides, needs no line. A part passes when none of its seven views has one.
+surface on both sides, needs no line. A part passes when none of its views has one.
 
 **Sheets** (`sheet_rules.py`). The finished PDF is rendered and measured against
 [37 CFR 1.84](https://www.ecfr.gov/current/title-37/chapter-I/subchapter-A/part-1/subpart-B/subject-group-ECFRc7605aa2d3f3782/section-1.84),
@@ -33,6 +33,19 @@ Three of the sheet checks turn wording into numbers, because the rules give none
   side) when the sheet is reduced to two thirds and scanned at 300 dpi.
 - "No clutter": at most 40 loose marks under 1 mm in a view. Rough scans fail here: every
   bump is real, so the lines are accurate, but the drawing is not usable.
+
+**Clarity** (`clarity.py`). Taken from what examiners complained about in
+[real cases](examiner-complaints.md):
+
+- "Depth": every surface seen straight on is also seen from another direction in some
+  other figure. Not counted: surfaces under 4 mm² on the sheet, and ones no slanted view
+  could show, such as the floor of a deep, narrow hole. A curved surface passes once a
+  quarter of it is seen from another direction.
+- "Curves": on contour-shaded sheets, every curved surface carries at least one shading line.
+  Curves under 4 mm wide on the sheet, such as fillets, need none.
+
+A recess with rounded edges can slip through the depth check, because it counts as one
+surface with the face around it.
 
 ## What is not checked
 

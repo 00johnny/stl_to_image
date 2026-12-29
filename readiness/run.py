@@ -25,6 +25,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 BASELINE = HERE / "baseline.json"
 ENGINE = HERE.parent / "patent_drawing.py"
+GROWTH_MM2 = 10.0       # and the area of unclear surface by this much
 GROWTH_MM = 2.0         # visible error per part may drift by this much between machines
 
 
@@ -38,11 +39,11 @@ def load_engine(path):
 
 def check_part(part, engine_path=ENGINE, picture_dir=None, shaded=True):
     """Everything the scorecard says about one part, as plain data."""
-    from . import sheet_rules
+    from . import clarity, sheet_rules
     from .reference import Reference, check_view
 
     pd = load_engine(engine_path)
-    out = dict(name=part.name, kind=part.kind, source=part.source, views=[], rules=[], rules_shaded=[], error=None)
+    out = dict(name=part.name, kind=part.kind, source=part.source, views=[], rules=[], rules_shaded=[], unclear=[], unshaded=[], error=None)
     t0 = time.time()
     try:
         stl = part.load()
@@ -60,6 +61,8 @@ def check_part(part, engine_path=ENGINE, picture_dir=None, shaded=True):
         out["seconds_to_draw"] = round(time.time() - t0, 1)
 
         ref, shots = Reference(stl), []
+        find = lambda found: [[n, *(round(q, 1) for q in rest)] for n, *rest in found]
+        out["unclear"] = find(clarity.unclear_depths(ref, angles, scale, part.edge_deg))
         for (n, az, el), v in zip(angles, views):
             lines = v.outline + v.detail
             c = check_view(ref, n, az, el, lines, scale, part.edge_deg, part.min_step)
@@ -75,7 +78,9 @@ def check_part(part, engine_path=ENGINE, picture_dir=None, shaded=True):
         out["rules"] = [vars(r) for r in sheet_rules.check_pdf(pdf)]
         if shaded:
             params.shading = "contour"
-            pdf = pd.generate(stl, params, prep=prep)[0]
+            views = [pd.compute_view(prep, n, az, el, params, scale) for n, az, el in angles]
+            out["unshaded"] = find(clarity.unshaded_curves(ref, [v.hatch for v in views], angles, scale, part.edge_deg))
+            pdf = pd._render_sheets_pdf(views, scale, params, params.views_per_sheet)
             out["rules_shaded"] = [vars(r) for r in sheet_rules.check_pdf(pdf)]
     except Exception as e:
         out["error"] = f"{type(e).__name__}: {e}"
@@ -124,7 +129,11 @@ def broken_rules(result):
 
 def summary(result):
     miss, false = totals(result)
-    return dict(missing_mm=round(miss, 1), false_mm=round(false, 1), rules=broken_rules(result), error=result["error"])
+    out = dict(missing_mm=round(miss, 1), false_mm=round(false, 1), rules=broken_rules(result), error=result["error"])
+    for k in ("unclear", "unshaded"):       # written down only where there is some
+        if result.get(k):
+            out[k + "_mm2"] = round(sum(q[1] for q in result[k]), 1)
+    return out
 
 
 def worse_than(result, base):
@@ -137,6 +146,9 @@ def worse_than(result, base):
     for k, word in (("missing_mm", "missing"), ("false_mm", "false")):
         if now[k] > base[k] * 1.1 + GROWTH_MM:
             out.append(f"{word} lines went from {base[k]:.1f} to {now[k]:.1f} mm")
+    for k, word in (("unclear_mm2", "surface of unclear depth"), ("unshaded_mm2", "curved surface without shading")):
+        if now.get(k, 0) > base.get(k, 0) * 1.1 + GROWTH_MM2:
+            out.append(f"{word} went from {base.get(k, 0):.0f} to {now[k]:.0f} mm2")
     out += [f"now breaks sheet rule: {r}" for r in now["rules"] if r not in base["rules"]]
     return out
 
@@ -157,14 +169,20 @@ def write_html(results, path):
         shade = [r["name"] for r in done if any(q["key"] == key and not q["ok"] for q in r["rules_shaded"])]
         rules.append(f"<tr class={'bad' if fails or shade else 'ok'}><td>{e(label)}<td>{e(para)}<td>{len(done) - len(fails)} of {len(done)}"
                      f"<td>{len(done) - len(shade)} of {len(done)}<td>{e(', '.join(sorted(set(fails + shade))) if len(set(fails + shade)) < len(done) else 'every part')}</tr>")
+    clear = []
+    for key, label in (("unclear", "Depth of every surface is shown in some view"),
+                       ("unshaded", "Every curved surface carries shading (contour shaded sheets)")):
+        bad = [f"{e(r['name'])} ({', '.join(sorted({q[0] for q in r[key]}))})" for r in done if r.get(key)]
+        clear.append(f"<tr class={'bad' if bad else 'ok'}><td>{e(label)}<td>{len(done) - len(bad)} of {len(done)}<td>{'; '.join(bad)}</tr>")
     passed = sum(1 for r in results if r["views"] and all(v["ok"] for v in r["views"]))
     path.write_text(f"""<!doctype html><meta charset=utf-8><title>Drawing scorecard</title>
 <style>body{{font:15px/1.5 system-ui;max-width:1100px;margin:2rem auto;padding:0 1rem}}table{{border-collapse:collapse;width:100%}}
 td,th{{text-align:left;padding:.35rem .6rem;border-bottom:1px solid #ddd}}.ok td:nth-child(3){{color:#18794e}}.bad td:nth-child(3){{color:#c62828}}</style>
-<h1>Drawing scorecard</h1><p>{passed} of {len(results)} parts have no visible missing or false line in any of the seven views.
+<h1>Drawing scorecard</h1><p>{passed} of {len(results)} parts have no visible missing or false line in any view.
 Lengths are millimetres on the printed sheet. Pictures show false lines in red and missing lines in blue.</p>
 <h2>Accuracy</h2><table><tr><th>Part<th>Tests<th>Result<th>Missing mm<th>False mm<th>Seconds to draw</tr>{''.join(rows)}</table>
-<h2>Sheet rules (37 CFR 1.84)</h2><table><tr><th>Rule<th>Paragraph<th>Plain<th>Contour shaded<th>Fails on</tr>{''.join(rules)}</table>""",
+<h2>Sheet rules (37 CFR 1.84)</h2><table><tr><th>Rule<th>Paragraph<th>Plain<th>Contour shaded<th>Fails on</tr>{''.join(rules)}</table>
+<h2>Clarity (what examiners complain about most)</h2><table><tr><th>Question<th>Clear<th>Unclear on</tr>{''.join(clear)}</table>""",
                     encoding="utf-8")
 
 

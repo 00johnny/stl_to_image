@@ -36,7 +36,7 @@ RULES = [
     ("size", "Sheet size", "(f)"),
     ("margins", "Margins", "(g)"),
     ("sheet_numbers", "Sheets numbered (1/4, 2/4 ...)", "(t)"),
-    ("figures", "Seven views, numbered in order", "(h)(u)"),
+    ("figures", "All views present, numbered in order", "(h)(u)"),
     ("text_height", "Lettering at least 3.2 mm high", "(p)(3)"),
     ("black", "Pure black on white", "(a)(l)"),
     ("thin", "No line too thin to reproduce", "(l)"),
@@ -176,7 +176,7 @@ def check_pdf(data: bytes) -> list[Rule]:
     r("size", len(set(sizes)) == 1 and sizes[0] in SIZES, ", ".join(sorted(set(sizes))))
     r("margins", not margin_bad, "; ".join(margin_bad))
     r("sheet_numbers", not sheet_bad, "no sheet number on " + ", ".join(sheet_bad) if sheet_bad else "")
-    r("figures", labels == list(range(1, 8)), f"found {labels}")
+    r("figures", labels in (list(range(1, 8)), list(range(1, 9))), f"found {labels}")
     dirty = [(n, k) for n, k in ((n, _specks(a, px)) for n, a in views) if k > SPECKS]
     r("specks", not dirty, ", ".join(f"FIG. {n}: {k} specks" for n, k in dirty))
     low = min(heights) if heights else 0.0
@@ -200,8 +200,8 @@ def _specks(ink, px):
 
 def _mismatches(v, px, tol_mm=0.6):
     """Compare sizes and outlines between the views (order of the standard set:
-    1 perspective, 2 front, 3 rear, 4 left, 5 right, 6 top, 7 bottom)."""
-    if sorted(v) != list(range(1, 8)):
+    1 perspective, 2 front, 3 rear, 4 left, 5 right, 6 top, 7 bottom, and 8 rear perspective if there is one)."""
+    if sorted(v) not in (list(range(1, 8)), list(range(1, 9))):
         return ["views could not be told apart"]
     size = {k: (a.shape[1] / px, a.shape[0] / px) for k, a in v.items()}
     names = {2: "front", 3: "rear", 4: "left", 5: "right", 6: "top", 7: "bottom"}

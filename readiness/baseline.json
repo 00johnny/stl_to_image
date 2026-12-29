@@ -4,14 +4,18 @@
   "false_mm": 0,
   "missing_mm": 0,
   "rules": [
-   "specks"
-  ]
+   "specks",
+   "specks (shaded)"
+  ],
+  "unshaded_mm2": 77.9
  },
  "Auger screw": {
   "error": null,
   "false_mm": 0,
   "missing_mm": 0,
-  "rules": []
+  "rules": [],
+  "unclear_mm2": 75.0,
+  "unshaded_mm2": 1686.1
  },
  "Ball in ring": {
   "error": null,
@@ -23,7 +27,8 @@
   "error": null,
   "false_mm": 0,
   "missing_mm": 0,
-  "rules": []
+  "rules": [],
+  "unshaded_mm2": 12917.8
  },
  "Bottle and screw cap": {
   "error": null,
@@ -41,7 +46,8 @@
   "error": null,
   "false_mm": 0,
   "missing_mm": 0,
-  "rules": []
+  "rules": [],
+  "unshaded_mm2": 206.7
  },
  "Coil spring": {
   "error": null,
@@ -65,7 +71,8 @@
   "error": null,
   "false_mm": 0,
   "missing_mm": 0,
-  "rules": []
+  "rules": [],
+  "unshaded_mm2": 99.2
  },
  "Grooved block": {
   "error": null,
@@ -89,7 +96,8 @@
   "error": null,
   "false_mm": 0,
   "missing_mm": 0,
-  "rules": []
+  "rules": [],
+  "unshaded_mm2": 1537.6
  },
  "Hose barb": {
   "error": null,
@@ -101,7 +109,8 @@
   "error": null,
   "false_mm": 0,
   "missing_mm": 0,
-  "rules": []
+  "rules": [],
+  "unshaded_mm2": 1263.2
  },
  "Low-angle facets": {
   "error": null,
@@ -116,7 +125,9 @@
   "rules": [
    "specks",
    "specks (shaded)"
-  ]
+  ],
+  "unclear_mm2": 291.1,
+  "unshaded_mm2": 40.5
  },
  "Nameplate": {
   "error": null,
@@ -128,7 +139,9 @@
   "error": null,
   "false_mm": 0,
   "missing_mm": 0,
-  "rules": []
+  "rules": [],
+  "unclear_mm2": 149.7,
+  "unshaded_mm2": 101.0
  },
  "Organic blob": {
   "error": null,
@@ -139,7 +152,7 @@
  "Overlapping assembly": {
   "error": null,
   "false_mm": 0,
-  "missing_mm": 106.0,
+  "missing_mm": 124.8,
   "rules": []
  },
  "Perforated plate": {
@@ -173,7 +186,8 @@
   "rules": [
    "specks",
    "specks (shaded)"
-  ]
+  ],
+  "unclear_mm2": 29.1
  },
  "Statue, rough scan": {
   "error": null,
@@ -188,12 +202,15 @@
   "error": null,
   "false_mm": 0,
   "missing_mm": 0,
-  "rules": []
+  "rules": [],
+  "unclear_mm2": 34.6,
+  "unshaded_mm2": 2091.5
  },
  "Vented enclosure": {
   "error": null,
   "false_mm": 0,
   "missing_mm": 0,
-  "rules": []
+  "rules": [],
+  "unclear_mm2": 109.7
  }
 }

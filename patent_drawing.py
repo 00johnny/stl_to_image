@@ -49,13 +49,14 @@ class DrawingParams:
     def __init__(
         self,
         # What to draw
-        view_mode: str = "single",         # "single" or "standard" (seven views)
+        view_mode: str = "single",         # "single" or "standard" (every side, plus perspective views)
         output_format: str = "png",        # "png", "svg" or "pdf"
         # Camera (single view, and the perspective view of the standard set)
         view_azimuth: float = 45.0,        # 0 = front, 90 = right, 180 = rear, 270 = left
         view_elevation: float = 30.0,      # 90 = top, -90 = bottom
         projection: str = "orthographic",  # "orthographic" or "perspective"
         fov_deg: float = 35.0,             # perspective only
+        rear_perspective: bool = True,     # standard set: add FIG. 8, seen from behind and below
         # Model orientation
         up_axis: str = "z",                # which STL axis points up: "z" or "y"
         model_rotation_deg: float = 0.0,   # spin about the up axis to choose the "front"
@@ -1184,8 +1185,13 @@ def _single_scale(prep, extents, params):
 
 
 def _standard_angles(params):
-    return [(n, params.view_azimuth if az is None else az, params.view_elevation if el is None else el)
-            for n, az, el in STANDARD_VIEWS]
+    az0, el0 = float(params.view_azimuth), float(params.view_elevation)
+    out = [(n, az0 if az is None else az, el0 if el is None else el) for n, az, el in STANDARD_VIEWS]
+    if params.rear_perspective:
+        # The opposite corner: it shows how deep recesses in the rear, left and bottom
+        # are, which none of the seven views does.
+        out.append(("rear perspective", (az0 + 180.0) % 360.0, -el0))
+    return out
 
 
 def _shared_scale(extents_list, cell_w, cell_h):
@@ -1266,7 +1272,7 @@ def generate(stl_bytes: bytes, params: DrawingParams, prep: PreparedMesh | None 
         label = params.figure_label if params.show_figure_label else None
         return _render_single(view, scale, params, fmt, label), MIMETYPES[fmt], f"patent_drawing.{fmt}"
 
-    # Seven standard views: always orthographic, one shared scale.
+    # Standard views: always orthographic, one shared scale.
     import copy
     p = copy.copy(params)
     p.projection = "orthographic"
@@ -1318,6 +1324,7 @@ def main(argv=None):
     ap.add_argument("--azimuth", type=float, default=45.0)
     ap.add_argument("--elevation", type=float, default=30.0)
     ap.add_argument("--up", choices=["z", "y"], default="z")
+    ap.add_argument("--no-rear-perspective", action="store_true", help="leave out FIG. 8, seen from behind and below")
     ap.add_argument("--rotate", type=float, default=0.0, help="spin model about the up axis (deg)")
     ap.add_argument("--crease", type=float, default=25.0)
     ap.add_argument("--shading", choices=["none", "contour", "hatch", "stipple"], default="none",
@@ -1328,7 +1335,7 @@ def main(argv=None):
     a = ap.parse_args(argv)
 
     params = DrawingParams(view_mode=a.views, output_format=a.format, view_azimuth=a.azimuth,
-                           view_elevation=a.elevation, up_axis=a.up, model_rotation_deg=a.rotate,
+                           view_elevation=a.elevation, rear_perspective=not a.no_rear_perspective, up_axis=a.up, model_rotation_deg=a.rotate,
                            crease_angle_deg=a.crease, shading=a.shading,
                            hatch_spacing=a.shading_spacing, hlr_resolution=a.resolution)
     t0 = time.time()
