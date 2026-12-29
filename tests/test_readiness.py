@@ -116,6 +116,29 @@ def test_level_bodies_show_no_seam():
     assert verdict(stl, draw(stl, 0, 0), 0, 0).ok
 
 
+@pytest.mark.parametrize("name", ["Overlapping assembly", "Slanted assembly"])
+def test_crossing_bodies_show_where_they_meet(name):
+    stl = PART[name].load()
+    assert verdict(stl, draw(stl, 30, 20), 30, 20).ok
+
+
+def test_crossing_line_is_exact_in_perspective():
+    """A rod through a plate meets it in a circle of the rod's radius."""
+    stl = parts._stl(parts._box(40, 40, 4), parts._rod(8, 30, n=64))
+    params = pd.DrawingParams(projection="perspective")
+    prep = pd.prepare_mesh(stl, params)
+    D = prep.radius / np.sin(np.radians(params.fov_deg / 2)) * 1.05
+    v = pd.compute_view(prep, "view", 0, 60, params, SCALE)
+    r, u, c = pd.camera_basis(0, 60)
+    t = np.radians(np.arange(200, 341, 5))  # the near side, clear of the rod
+    p = np.column_stack([8 * np.cos(t), 8 * np.sin(t), np.full(len(t), 2.0)])
+    want = np.column_stack([p @ r, p @ u]) * (D / (D - p @ c))[:, None]
+    from readiness.reference import sample_lines
+    drawn = sample_lines(v.outline + v.detail, 0.02)[0]
+    gap = np.min(np.hypot(*(want[:, None] - drawn[None]).transpose(2, 0, 1)), axis=1)
+    assert gap.max() < 0.05
+
+
 def test_doubled_surfaces_draw_like_single_ones(bracket):
     m = trimesh.load(io.BytesIO(bracket[0]), file_type="stl")
     twice = trimesh.util.concatenate([m, m]).export(file_type="stl")

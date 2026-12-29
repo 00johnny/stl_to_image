@@ -181,6 +181,12 @@
   ],
   "unclear_mm2": 29.1
  },
+ "Slanted assembly": {
+  "error": null,
+  "false_mm": 0,
+  "missing_mm": 0,
+  "rules": []
+ },
  "Statue, rough scan": {
   "error": null,
   "false_mm": 0,
