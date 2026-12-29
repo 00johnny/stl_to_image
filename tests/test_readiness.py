@@ -238,6 +238,15 @@ def test_flat_faces_need_no_shading():
     assert clarity.unshaded_curves(Reference(stl), [[]], [("perspective", 45.0, 30.0)], SCALE) == []
 
 
+def test_gentle_curve_facing_the_viewer_gets_shading():
+    """Seen from above, a bent sheet is a plain rectangle unless the bend is shaded."""
+    params = pd.DrawingParams(shading="contour")
+    shade = lambda stl: pd.compute_view(pd.prepare_mesh(stl, params), "top", 0, 90, params, SCALE).hatch
+    lines = shade(PART["Bent sheet"].load())
+    assert lines and all(l[:, 0].min() > 0 for l in lines)     # the left half is flat
+    assert len(shade(parts._stl(parts._box(60, 40, 2)))) == 0
+
+
 # ── The drawings ─────────────────────────────────────────────────────────────
 
 BASE = json.loads(run.BASELINE.read_text(encoding="utf-8"))

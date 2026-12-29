@@ -6,8 +6,7 @@
   "rules": [
    "specks",
    "specks (shaded)"
-  ],
-  "unshaded_mm2": 77.9
+  ]
  },
  "Auger screw": {
   "error": null,
@@ -15,7 +14,7 @@
   "missing_mm": 0,
   "rules": [],
   "unclear_mm2": 75.0,
-  "unshaded_mm2": 1686.1
+  "unshaded_mm2": 1616.7
  },
  "Ball in ring": {
   "error": null,
@@ -27,8 +26,7 @@
   "error": null,
   "false_mm": 0,
   "missing_mm": 0,
-  "rules": [],
-  "unshaded_mm2": 12917.8
+  "rules": []
  },
  "Bottle and screw cap": {
   "error": null,
@@ -46,8 +44,7 @@
   "error": null,
   "false_mm": 0,
   "missing_mm": 0,
-  "rules": [],
-  "unshaded_mm2": 206.7
+  "rules": []
  },
  "Coil spring": {
   "error": null,
@@ -71,8 +68,7 @@
   "error": null,
   "false_mm": 0,
   "missing_mm": 0,
-  "rules": [],
-  "unshaded_mm2": 99.2
+  "rules": []
  },
  "Grooved block": {
   "error": null,
@@ -96,8 +92,7 @@
   "error": null,
   "false_mm": 0,
   "missing_mm": 0,
-  "rules": [],
-  "unshaded_mm2": 1537.6
+  "rules": []
  },
  "Hose barb": {
   "error": null,
@@ -109,8 +104,7 @@
   "error": null,
   "false_mm": 0,
   "missing_mm": 0,
-  "rules": [],
-  "unshaded_mm2": 1263.2
+  "rules": []
  },
  "Low-angle facets": {
   "error": null,
@@ -126,8 +120,7 @@
    "specks",
    "specks (shaded)"
   ],
-  "unclear_mm2": 291.1,
-  "unshaded_mm2": 40.5
+  "unclear_mm2": 291.1
  },
  "Nameplate": {
   "error": null,
@@ -140,8 +133,7 @@
   "false_mm": 0,
   "missing_mm": 0,
   "rules": [],
-  "unclear_mm2": 149.7,
-  "unshaded_mm2": 101.0
+  "unclear_mm2": 149.7
  },
  "Organic blob": {
   "error": null,
@@ -203,8 +195,7 @@
   "false_mm": 0,
   "missing_mm": 0,
   "rules": [],
-  "unclear_mm2": 34.6,
-  "unshaded_mm2": 2091.5
+  "unclear_mm2": 34.6
  },
  "Vented enclosure": {
   "error": null,

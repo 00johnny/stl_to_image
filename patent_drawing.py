@@ -637,6 +637,9 @@ CONTOUR_CURVED = (0.34, 0.95)        # curved surfaces: darkness where shading s
 CONTOUR_FLAT = (0.45, 1.35)          # flat faces: the same, for 1 - n.light
 CONTOUR_CURVED_GAP = (1.6, 0.6)      # widest / closest gap, as a multiple of hatch_spacing
 CONTOUR_FLAT_GAP = (1.0, 0.6)
+CONTOUR_MIN_TURN = 20.0              # degrees: a surface turning more than this is always shaded somewhere
+CONTOUR_MIN_WIDTH_PT = 8.0          # unless it is narrower than this
+CONTOUR_MIN_SHARE = 0.25             # how much of it is shaded if the normal limits would leave it blank
 CONTOUR_FADE = 0.07                  # a line already under way may run this far into the white
 CONTOUR_EDGE_GAP_PT = 1.3            # shading stops this far short of outlines and creases
 CONTOUR_PX_PER_PT = 4.0              # sampling resolution on the page
@@ -769,6 +772,30 @@ def _smooth_within(fields, label, zc, reach):
         step *= 2
 
 
+def _shade_blank_curves(tone, label, normals, clear, pt):
+    """Darken, in place, every curved surface that would otherwise stay white, so that its
+    darkest part gets lines. Without any, it looks flat. `normals` is (H,W,3)."""
+    from scipy.ndimage import find_objects, label as pieces
+
+    gap = CONTOUR_EDGE_GAP_PT * pt
+    # Each piece that shows on the page counts by itself: a shaft on either side of a gear
+    # is two. The borders in `clear` keep neighbouring surfaces apart.
+    piece, _ = pieces((label >= 0) & (clear >= gap))
+    for i, box in enumerate(find_objects(piece), 1):
+        m = piece[box] == i
+        if 2.0 * clear[box][m].max() < CONTOUR_MIN_WIDTH_PT * pt:
+            continue
+        t = tone[box][m]
+        if (t >= 0.0).mean() > 0.1:
+            continue
+        n = normals[box][m]
+        mean = n.mean(axis=0)
+        turn = np.degrees(np.arccos(np.clip(n @ (mean / max(np.linalg.norm(mean), 1e-9)), -1.0, 1.0)))
+        if 2.0 * np.percentile(turn, 95) > CONTOUR_MIN_TURN:
+            view = tone[box]
+            view[m] -= np.quantile(t, 1.0 - CONTOUR_MIN_SHARE)
+
+
 def _contour_fields(prep, sx, sy, depth, facing, basis, params, origin, s, W, H, pt):
     """Per-pixel line spacing (0 = no line may pass), whether to shade, direction, and distance to the
     nearest outline or crease. `s` is pixels per model unit, `pt` pixels per point."""
@@ -870,6 +897,8 @@ def _contour_fields(prep, sx, sy, depth, facing, basis, params, origin, s, W, H,
         border[lo] |= cut
         border[hi] |= cut
     clear = distance_transform_edt(~(border | ~mask)).astype(np.float32)
+    normals = np.stack([image(ncorner[:, :, k], 0.0) for k in range(3)], axis=2)
+    _shade_blank_curves(tone, curved, normals, clear, pt)
 
     k = np.clip(tone, 0.0, 1.0)
     base = max(float(params.hatch_spacing), 0.5) * pt
