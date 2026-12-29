@@ -423,7 +423,7 @@ def _smooth_test(zbuf, ids, normals, slope, eps, max_angle_deg):
         g = (slope[fa] + slope[fb]) / 2.0       # exact on a flat face, close on a curved one
         step = zbuf[b] - zbuf[a] - g[:, 0] * dx - g[:, 1] * dy
         turn = np.einsum("ij,ij->i", normals[fa], normals[fb])
-        return (fa >= 0) & (fb >= 0) & (np.abs(step) <= eps) & (np.abs(turn) >= cos)
+        return (fa >= 0) & (fb >= 0) & (np.abs(step) <= eps) & (turn >= cos)
 
     def test(x, y, nx, ny):
         out = np.ones(len(x), dtype=bool)
@@ -439,6 +439,92 @@ def _smooth_test(zbuf, ids, normals, slope, eps, max_angle_deg):
         return out
 
     return test
+
+
+def _crossings(px, py, depth, faces, normals, adj_faces, ids, max_angle_deg):
+    """Lines where one surface passes through another without sharing an edge, as in
+    assemblies exported without being merged. Only faces seen side by side in the
+    picture are tried. Works in page space, where flat faces are flat in either
+    projection. Returns (S,2,3) segments and the (S,2) faces that meet there."""
+    H, W = ids.shape
+    found = []
+    for dy, dx in ((0, 1), (1, 0), (1, 1), (1, -1)):
+        a = ids[:H - dy, max(0, -dx):W - max(0, dx)].ravel()
+        b = ids[dy:, max(0, dx):W + min(0, dx)].ravel()
+        k = np.flatnonzero((a != b) & (a >= 0) & (b >= 0))
+        turn = np.einsum("ij,ij->i", normals[a[k]], normals[b[k]])
+        k = k[turn < math.cos(math.radians(max_angle_deg))]
+        pair = np.sort(np.stack([a[k], b[k]], axis=1), axis=1).astype(np.int64)
+        found.append(np.unique(pair[:, 0] * len(faces) + pair[:, 1]))
+    pair = _distinct(np.concatenate(found), faces)
+    units = W / max(np.ptp(depth), 1e-30)               # similar units on each axis
+    P = np.stack([px, py, depth * units], axis=1)
+    seg, hit, near = _cut_faces(P[faces[pair]])
+    out, met = [seg], [pair[hit]]
+
+    # On finely divided surfaces the faces that really cross can be too thin to show.
+    # Where two faces only just miss each other, try the ones next to them.
+    miss = pair[near & ~hit]
+    if len(miss):
+        beside = np.full((len(faces), 4), -1)
+        beside[:, 3] = np.arange(len(faces))
+        half = np.concatenate([adj_faces, adj_faces[:, ::-1]])
+        half = half[np.isin(half[:, 0], miss)]
+        half = half[np.argsort(half[:, 0], kind="stable")]
+        nth = np.arange(len(half)) - np.searchsorted(half[:, 0], half[:, 0])
+        beside[half[nth < 3, 0], nth[nth < 3]] = half[nth < 3, 1]
+        more = np.stack([np.repeat(beside[miss[:, 0]], 4, axis=1).ravel(),
+                         np.tile(beside[miss[:, 1]], (1, 4)).ravel()], axis=1)
+        more = np.sort(more[(more >= 0).all(axis=1)], axis=1)
+        more = _distinct(more[:, 0] * len(faces) + more[:, 1], faces, but=pair)
+        seg, hit, _ = _cut_faces(P[faces[more]])
+        out.append(seg)
+        met.append(more[hit])
+    seg = np.concatenate(out)
+    seg[:, :, 2] /= units
+    return seg, np.concatenate(met)
+
+
+def _distinct(key, faces, but=None):
+    """Face pairs from their keys, once each, leaving out faces that share an edge."""
+    key = np.unique(key)
+    if but is not None:
+        key = np.setdiff1d(key, but[:, 0] * len(faces) + but[:, 1], assume_unique=True)
+    pair = np.stack([key // len(faces), key % len(faces)], axis=1)
+    shared = (faces[pair[:, 0]][:, :, None] == faces[pair[:, 1]][:, None, :]).sum(axis=(1, 2))
+    return pair[(shared < 2) & (pair[:, 0] != pair[:, 1])]
+
+
+def _cut_faces(T):
+    """Segment along which each pair of triangles T (S,2,3,3) crosses. Returns the
+    segments, which pairs cross, and which come within two pixels of doing so."""
+    if len(T) == 0:
+        return np.zeros((0, 2, 3)), np.zeros(0, dtype=bool), np.zeros(0, dtype=bool)
+    N = np.cross(T[:, :, 1] - T[:, :, 0], T[:, :, 2] - T[:, :, 0])
+    N /= np.maximum(np.linalg.norm(N, axis=2, keepdims=True), 1e-300)
+    ends, s = [], np.arange(len(T))
+    keep, near = np.ones(len(T), dtype=bool), np.ones(len(T), dtype=bool)
+    for f in (0, 1):                                        # cut each face with the other's plane
+        d = np.einsum("sij,sj->si", T[:, f] - T[:, 1 - f, :1], N[:, 1 - f])
+        side = d >= 0
+        near &= (np.abs(d).min(axis=1) < 2.0) | (side.any(axis=1) & ~side.all(axis=1))
+        keep &= side.any(axis=1) & ~side.all(axis=1)
+        lone = np.argmax(side == (side.sum(axis=1) == 1)[:, None], axis=1)      # the corner on its own side
+        cut = []
+        for step in (1, 2):
+            other = (lone + step) % 3
+            span = d[s, lone] - d[s, other]
+            w = np.clip(d[s, lone] / np.where(span == 0, 1.0, span), 0.0, 1.0)     # used only if `keep`
+            cut.append(T[s, f, lone] + w[:, None] * (T[s, f, other] - T[s, f, lone]))
+        ends.append(np.stack(cut, axis=1))
+    along = np.cross(N[:, 0], N[:, 1])
+    pos = np.stack([np.einsum("sij,sj->si", e, along) for e in ends], axis=1)   # (S, 2 faces, 2 ends)
+    order = np.argsort(pos, axis=2)
+    lo_f, hi_f = np.argmax(pos.min(axis=2), axis=1), np.argmin(pos.max(axis=2), axis=1)
+    keep &= pos.min(axis=2).max(axis=1) < pos.max(axis=2).min(axis=1)           # both cuts overlap
+    E = np.stack(ends, axis=1)
+    seg = np.stack([E[s, lo_f, order[s, lo_f, 0]], E[s, hi_f, order[s, hi_f, 1]]], axis=1)
+    return seg[keep], keep, near
 
 
 def _around_object(zbuf, reach=3):
@@ -1083,12 +1169,16 @@ def compute_view(prep: PreparedMesh, name: str, az: float, el: float,
     slopes[:int(sil.sum())] = slope[prep.adj_faces[sil]]
     slopes[n_outline:] = slope[prep.adj_faces[crease]]
 
-    a, b = edges[:, 0], edges[:, 1]
+    seen_normals = np.where(facing[:, None], prep.face_normals, -prep.face_normals)    # whichever way faces are wound
+    cross, meet = _crossings(px, py, depth, prep.faces, seen_normals, prep.adj_faces, ids, float(params.crease_angle_deg))
+    slopes = np.concatenate([slopes, slope[meet]])
+    A = np.concatenate([np.stack([px, py, depth], axis=1)[edges[:, 0]], cross[:, 0]])
+    B = np.concatenate([np.stack([px, py, depth], axis=1)[edges[:, 1]], cross[:, 1]])
     # Only the outside of the object gets the heavy line. Edges inside it, even
     # where one part hides another, are drawn as detail.
-    segs, src, outside = _visible_segments(px[a], py[a], depth[a], px[b], py[b], depth[b], zbuf, zdil, eps,
+    segs, src, outside = _visible_segments(*A.T, *B.T, zbuf, zdil, eps,
                                            _around_object(zbuf), slopes,
-                                           _smooth_test(zbuf, ids, prep.face_normals, slope, eps,
+                                           _smooth_test(zbuf, ids, seen_normals, slope, eps,
                                                         float(params.crease_angle_deg) / 2.0))
     is_outline = (src < n_outline) & outside
     min_len = float(params.min_line_px)
@@ -1118,7 +1208,7 @@ def compute_view(prep: PreparedMesh, name: str, az: float, el: float,
         hatch = [p / cs + np.array(origin) for p in _contour_lines(*fields, pt)]
 
     return ViewResult(name, outline, detail, detail_widths, hatch, dots, (xmin, xmax, ymin, ymax),
-                      stats={"buffer": (W, H), "candidate_edges": int(len(edges)),
+                      stats={"buffer": (W, H), "candidate_edges": int(len(A)),
                              "outline_paths": len(outline), "detail_paths": len(detail)})
 
 

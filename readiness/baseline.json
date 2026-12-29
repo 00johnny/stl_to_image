@@ -139,7 +139,7 @@
  "Overlapping assembly": {
   "error": null,
   "false_mm": 0,
-  "missing_mm": 106.0,
+  "missing_mm": 0,
   "rules": []
  },
  "Perforated plate": {
@@ -174,6 +174,12 @@
    "specks",
    "specks (shaded)"
   ]
+ },
+ "Slanted assembly": {
+  "error": null,
+  "false_mm": 0,
+  "missing_mm": 0,
+  "rules": []
  },
  "Statue, rough scan": {
   "error": null,
