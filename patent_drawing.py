@@ -49,13 +49,14 @@ class DrawingParams:
     def __init__(
         self,
         # What to draw
-        view_mode: str = "single",         # "single" or "standard" (seven views)
+        view_mode: str = "single",         # "single" or "standard" (every side, plus perspective views)
         output_format: str = "png",        # "png", "svg" or "pdf"
         # Camera (single view, and the perspective view of the standard set)
         view_azimuth: float = 45.0,        # 0 = front, 90 = right, 180 = rear, 270 = left
         view_elevation: float = 30.0,      # 90 = top, -90 = bottom
         projection: str = "orthographic",  # "orthographic" or "perspective"
         fov_deg: float = 35.0,             # perspective only
+        rear_perspective: bool = True,     # standard set: add FIG. 8, seen from behind and below
         # Model orientation
         up_axis: str = "z",                # which STL axis points up: "z" or "y"
         model_rotation_deg: float = 0.0,   # spin about the up axis to choose the "front"
@@ -722,6 +723,9 @@ CONTOUR_CURVED = (0.34, 0.95)        # curved surfaces: darkness where shading s
 CONTOUR_FLAT = (0.45, 1.35)          # flat faces: the same, for 1 - n.light
 CONTOUR_CURVED_GAP = (1.6, 0.6)      # widest / closest gap, as a multiple of hatch_spacing
 CONTOUR_FLAT_GAP = (1.0, 0.6)
+CONTOUR_MIN_TURN = 20.0              # degrees: a surface turning more than this is always shaded somewhere
+CONTOUR_MIN_WIDTH_PT = 8.0          # unless it is narrower than this
+CONTOUR_MIN_SHARE = 0.25             # how much of it is shaded if the normal limits would leave it blank
 CONTOUR_FADE = 0.07                  # a line already under way may run this far into the white
 CONTOUR_EDGE_GAP_PT = 1.3            # shading stops this far short of outlines and creases
 CONTOUR_PX_PER_PT = 4.0              # sampling resolution on the page
@@ -854,6 +858,30 @@ def _smooth_within(fields, label, zc, reach):
         step *= 2
 
 
+def _shade_blank_curves(tone, label, normals, clear, pt):
+    """Darken, in place, every curved surface that would otherwise stay white, so that its
+    darkest part gets lines. Without any, it looks flat. `normals` is (H,W,3)."""
+    from scipy.ndimage import find_objects, label as pieces
+
+    gap = CONTOUR_EDGE_GAP_PT * pt
+    # Each piece that shows on the page counts by itself: a shaft on either side of a gear
+    # is two. The borders in `clear` keep neighbouring surfaces apart.
+    piece, _ = pieces((label >= 0) & (clear >= gap))
+    for i, box in enumerate(find_objects(piece), 1):
+        m = piece[box] == i
+        if 2.0 * clear[box][m].max() < CONTOUR_MIN_WIDTH_PT * pt:
+            continue
+        t = tone[box][m]
+        if (t >= 0.0).mean() > 0.1:
+            continue
+        n = normals[box][m]
+        mean = n.mean(axis=0)
+        turn = np.degrees(np.arccos(np.clip(n @ (mean / max(np.linalg.norm(mean), 1e-9)), -1.0, 1.0)))
+        if 2.0 * np.percentile(turn, 95) > CONTOUR_MIN_TURN:
+            view = tone[box]
+            view[m] -= np.quantile(t, 1.0 - CONTOUR_MIN_SHARE)
+
+
 def _contour_fields(prep, sx, sy, depth, facing, basis, params, origin, s, W, H, pt):
     """Per-pixel line spacing (0 = no line may pass), whether to shade, direction, and distance to the
     nearest outline or crease. `s` is pixels per model unit, `pt` pixels per point."""
@@ -955,6 +983,8 @@ def _contour_fields(prep, sx, sy, depth, facing, basis, params, origin, s, W, H,
         border[lo] |= cut
         border[hi] |= cut
     clear = distance_transform_edt(~(border | ~mask)).astype(np.float32)
+    normals = np.stack([image(ncorner[:, :, k], 0.0) for k in range(3)], axis=2)
+    _shade_blank_curves(tone, curved, normals, clear, pt)
 
     k = np.clip(tone, 0.0, 1.0)
     base = max(float(params.hatch_spacing), 0.5) * pt
@@ -1274,8 +1304,13 @@ def _single_scale(prep, extents, params):
 
 
 def _standard_angles(params):
-    return [(n, params.view_azimuth if az is None else az, params.view_elevation if el is None else el)
-            for n, az, el in STANDARD_VIEWS]
+    az0, el0 = float(params.view_azimuth), float(params.view_elevation)
+    out = [(n, az0 if az is None else az, el0 if el is None else el) for n, az, el in STANDARD_VIEWS]
+    if params.rear_perspective:
+        # The opposite corner: it shows how deep recesses in the rear, left and bottom
+        # are, which none of the seven views does.
+        out.append(("rear perspective", (az0 + 180.0) % 360.0, -el0))
+    return out
 
 
 def _shared_scale(extents_list, cell_w, cell_h):
@@ -1356,7 +1391,7 @@ def generate(stl_bytes: bytes, params: DrawingParams, prep: PreparedMesh | None 
         label = params.figure_label if params.show_figure_label else None
         return _render_single(view, scale, params, fmt, label), MIMETYPES[fmt], f"patent_drawing.{fmt}"
 
-    # Seven standard views: always orthographic, one shared scale.
+    # Standard views: always orthographic, one shared scale.
     import copy
     p = copy.copy(params)
     p.projection = "orthographic"
@@ -1408,6 +1443,7 @@ def main(argv=None):
     ap.add_argument("--azimuth", type=float, default=45.0)
     ap.add_argument("--elevation", type=float, default=30.0)
     ap.add_argument("--up", choices=["z", "y"], default="z")
+    ap.add_argument("--no-rear-perspective", action="store_true", help="leave out FIG. 8, seen from behind and below")
     ap.add_argument("--rotate", type=float, default=0.0, help="spin model about the up axis (deg)")
     ap.add_argument("--crease", type=float, default=25.0)
     ap.add_argument("--shading", choices=["none", "contour", "hatch", "stipple"], default="none",
@@ -1418,7 +1454,7 @@ def main(argv=None):
     a = ap.parse_args(argv)
 
     params = DrawingParams(view_mode=a.views, output_format=a.format, view_azimuth=a.azimuth,
-                           view_elevation=a.elevation, up_axis=a.up, model_rotation_deg=a.rotate,
+                           view_elevation=a.elevation, rear_perspective=not a.no_rear_perspective, up_axis=a.up, model_rotation_deg=a.rotate,
                            crease_angle_deg=a.crease, shading=a.shading,
                            hatch_spacing=a.shading_spacing, hlr_resolution=a.resolution)
     t0 = time.time()

@@ -4,13 +4,14 @@ Turns an STL file into clean black-and-white line drawings for a patent filing.
 No AI: the lines are computed from the geometry, so every view is exact and
 repeatable.
 
-![The web page showing the seven standard views of a test bracket](docs/screenshot.png)
+![The web page showing the standard views of a test bracket](docs/screenshot.png)
 
 ## What it does
 
 - **Hidden-line removal** — only edges you could actually see are drawn.
 - **Standard design-patent set** — perspective, front, rear, left, right, top
-  and bottom, all orthographic and all at one shared scale.
+  and bottom, all orthographic and all at one shared scale. A second perspective
+  from behind and below (FIG. 8) shows how deep recesses on those sides are.
 - **Vector output** — PDF sheets (US letter, USPTO margins) or one SVG per
   figure, editable in Inkscape / Illustrator. PNG for previews.
 - **Optional surface shading** — off by default. `contour` draws lines that
@@ -39,8 +40,9 @@ Command line (handy for big files). Run `run.sh` or `run.bat` once first, then
 activate the environment with `source venv/bin/activate` (Windows:
 `venv\Scripts\activate`):
 
-    python patent_drawing.py part.stl                         # 7 views -> patent_drawings.pdf
-    python patent_drawing.py part.stl --format svg            # zip of 7 SVGs
+    python patent_drawing.py part.stl                         # 8 views -> patent_drawings.pdf
+    python patent_drawing.py part.stl --format svg            # zip of 8 SVGs
+    python patent_drawing.py part.stl --no-rear-perspective   # only the usual 7 views
     python patent_drawing.py part.stl --views single --azimuth 45 --elevation 30 --format png
     python patent_drawing.py part.stl --up y --rotate 90      # fix orientation
     python patent_drawing.py part.stl --shading contour       # lines that follow the surface
@@ -56,6 +58,7 @@ STL is oriented differently use `--up y` and/or `--rotate 90|180|270`
 | `crease_angle_deg` | Edges are drawn where surfaces meet at more than this angle. Lower = more lines on curved areas, higher = fewer. |
 | `hlr_resolution` | Depth-buffer size used for the visibility test. Raise (up to 6000) for very fine detail. |
 | `line_width_outline` / `line_width_detail` | Weight in points of the outside outline and of every edge inside it. Inside edges get thinner on their own where they are packed closely, such as small lettering. |
+| `rear_perspective` | Adds FIG. 8, the view from the opposite corner. On by default. |
 | `shading` | `none`, `contour`, `hatch` or `stipple`. |
 | `hatch_spacing` | Widest gap between shading lines in points (`--shading-spacing`). Lower = darker. |
 | `light_azimuth` / `light_elevation` | Where the light comes from. The default is the upper left at 45°. |

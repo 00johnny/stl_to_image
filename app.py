@@ -29,7 +29,7 @@ FLOAT_FIELDS = {
     "model_rotation_deg", "min_line_px",
 }
 INT_FIELDS = {"output_dpi", "hlr_resolution", "views_per_sheet"}
-BOOL_FIELDS = {"show_figure_label"}
+BOOL_FIELDS = {"show_figure_label", "rear_perspective"}
 CHOICE_FIELDS = {
     "view_mode": {"single", "standard"},
     "output_format": {"png", "svg", "pdf"},

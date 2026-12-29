@@ -261,8 +261,15 @@
         <div class="param-row">
           <label>View set</label>
           <select id="view_mode">
-            <option value="standard" selected>Standard 7 views (design patent)</option>
+            <option value="standard" selected>Standard views (design patent)</option>
             <option value="single">Single view</option>
+          </select>
+        </div>
+        <div class="param-row">
+          <label for="rear_perspective">Second perspective, from behind and below</label>
+          <select id="rear_perspective">
+            <option value="true" selected>Include (recommended)</option>
+            <option value="false">Leave out</option>
           </select>
         </div>
         <div class="param-row">
@@ -496,7 +503,7 @@
       const el = document.getElementById(id);
       if (el) params[id] = parseFloat(el.value);
     });
-    ['projection','view_mode','up_axis','shading'].forEach(id => {
+    ['projection','view_mode','up_axis','shading','rear_perspective'].forEach(id => {
       params[id] = document.getElementById(id).value;
     });
     params.show_figure_label = document.getElementById('show_figure_label').checked;

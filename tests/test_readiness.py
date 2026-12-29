@@ -14,7 +14,7 @@ import pytest
 import trimesh
 
 import patent_drawing as pd
-from readiness import parts, run, sheet_rules
+from readiness import clarity, parts, run, sheet_rules
 from readiness.reference import Reference, check_view
 
 SCALE = 0.05        # inches per part unit
@@ -213,6 +213,61 @@ def test_grey_ink_is_found(monkeypatch, nut_views):
     real = pd.LineCollection
     monkeypatch.setattr(pd, "LineCollection", lambda *a, **k: real(*a, **{**k, "colors": "#777777"}))
     assert "black" in broken(nut_views)
+
+
+# ── The clarity check ────────────────────────────────────────────────────────
+
+def block_with_pocket(at, size):
+    return parts._stl(parts._box(40, 40, 20) - parts._box(*size, at))
+
+
+def unclear(stl, **kw):
+    return clarity.unclear_depths(Reference(stl), pd._standard_angles(pd.DrawingParams(**kw)), SCALE)
+
+
+@pytest.mark.parametrize("at,size,view", [((0, 0, -9), (16, 16, 6), "bottom"), ((0, 19, 0), (16, 6, 10), "rear"),
+                                          ((-19, 0, 0), (6, 16, 10), "left side")])
+def test_pocket_facing_away_needs_the_rear_perspective(at, size, view):
+    """The pocket is a plain square in one view, and hidden in the other six."""
+    stl = block_with_pocket(at, size)
+    assert [q[0] for q in unclear(stl, rear_perspective=False)] == [view]
+    assert unclear(stl) == []
+
+
+def test_pocket_facing_the_perspective_view_is_clear():
+    assert unclear(block_with_pocket((0, 0, 9), (16, 16, 6)), rear_perspective=False) == []
+
+
+def test_raised_block_is_clear():
+    """Its height shows in the side views."""
+    stl = parts._stl(parts._box(40, 40, 20), parts._box(16, 16, 6, (0, 0, -12)))
+    assert unclear(stl, rear_perspective=False) == []
+
+
+def test_deep_narrow_hole_is_not_held_against_the_drawing():
+    assert unclear(block_with_pocket((0, 0, -3), (4, 4, 18)), rear_perspective=False) == []
+
+
+def test_curved_surface_without_shading_is_found():
+    stl = parts._stl(parts._rod(12, 30))
+    front = [("front", 0.0, 0.0)]
+    look = lambda lines: clarity.unshaded_curves(Reference(stl), [lines], front, SCALE)
+    assert [q[0] for q in look([])] == ["front"]
+    assert look([np.array([(9.0, -12.0), (9.0, 12.0)])]) == []
+
+
+def test_flat_faces_need_no_shading():
+    stl = parts._stl(parts._box(20, 20, 20))
+    assert clarity.unshaded_curves(Reference(stl), [[]], [("perspective", 45.0, 30.0)], SCALE) == []
+
+
+def test_gentle_curve_facing_the_viewer_gets_shading():
+    """Seen from above, a bent sheet is a plain rectangle unless the bend is shaded."""
+    params = pd.DrawingParams(shading="contour")
+    shade = lambda stl: pd.compute_view(pd.prepare_mesh(stl, params), "top", 0, 90, params, SCALE).hatch
+    lines = shade(PART["Bent sheet"].load())
+    assert lines and all(l[:, 0].min() > 0 for l in lines)     # the left half is flat
+    assert len(shade(parts._stl(parts._box(60, 40, 2)))) == 0
 
 
 # ── The drawings ─────────────────────────────────────────────────────────────

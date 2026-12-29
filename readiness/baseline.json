@@ -4,14 +4,17 @@
   "false_mm": 0,
   "missing_mm": 0,
   "rules": [
-   "specks"
+   "specks",
+   "specks (shaded)"
   ]
  },
  "Auger screw": {
   "error": null,
   "false_mm": 0,
   "missing_mm": 0,
-  "rules": []
+  "rules": [],
+  "unclear_mm2": 75.0,
+  "unshaded_mm2": 1616.7
  },
  "Ball in ring": {
   "error": null,
@@ -116,7 +119,8 @@
   "rules": [
    "specks",
    "specks (shaded)"
-  ]
+  ],
+  "unclear_mm2": 291.1
  },
  "Nameplate": {
   "error": null,
@@ -128,7 +132,8 @@
   "error": null,
   "false_mm": 0,
   "missing_mm": 0,
-  "rules": []
+  "rules": [],
+  "unclear_mm2": 149.7
  },
  "Organic blob": {
   "error": null,
@@ -139,7 +144,7 @@
  "Overlapping assembly": {
   "error": null,
   "false_mm": 0,
-  "missing_mm": 0,
+  "missing_mm": 124.8,
   "rules": []
  },
  "Perforated plate": {
@@ -173,7 +178,8 @@
   "rules": [
    "specks",
    "specks (shaded)"
-  ]
+  ],
+  "unclear_mm2": 29.1
  },
  "Slanted assembly": {
   "error": null,
@@ -194,12 +200,14 @@
   "error": null,
   "false_mm": 0,
   "missing_mm": 0,
-  "rules": []
+  "rules": [],
+  "unclear_mm2": 34.6
  },
  "Vented enclosure": {
   "error": null,
   "false_mm": 0,
   "missing_mm": 0,
-  "rules": []
+  "rules": [],
+  "unclear_mm2": 109.7
  }
 }
