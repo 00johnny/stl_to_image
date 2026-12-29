@@ -77,7 +77,10 @@ class Drawing:
         if clarity is None:
             return ["sheets", "unavailable"]
         figures = [] if self.rough else [f"figure-{i + 1}" for i in range(len(self.sheets.views))]
-        return ["sheets", *figures, "clarity"] + (["rough"] if self.rough else [])
+        # Whether the views explain every surface is what design examiners object to. A utility
+        # drawing has to show what the claims name, which only a person can judge.
+        clear = ["clarity"] if self.params.patent_type == "design" else []
+        return ["sheets", *figures, *clear] + (["rough"] if self.rough else [])
 
     def check(self, step):
         """Results of one step. Those of the figure steps share their keys: the worst one counts."""
@@ -101,7 +104,7 @@ class Drawing:
 
     def _sheet_rules(self):
         with _PDF:
-            rules = sheet_rules.check_pdf(self.sheets.pdf, single=self.single)
+            rules = sheet_rules.check_pdf(self.sheets.pdf, single=self.single, names=[a[0] for a in self.sheets.angles])
         return [_result(r.key, SHEET_TITLES[r.key], "pass" if r.ok else "fail",
                         "" if r.ok else re.sub(r"^(.)", lambda m: m[1].upper(), r.detail)) for r in rules]
 

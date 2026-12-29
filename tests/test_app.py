@@ -86,3 +86,24 @@ def test_description_wording():
     lines = pd.figure_descriptions(pd.DrawingParams(sheet_title="Oil pan"))
     assert lines[0] == "FIG. 1 is a top, front and right side perspective view of an oil pan, showing the new design;"
     assert lines[6].endswith("; and") and lines[7] == "FIG. 8 is a bottom, rear and left side perspective view thereof."
+
+
+def test_utility_set(client):
+    d = new(client, patent_type="utility", view_set="main", shading="none", sheet_title="Shelf bracket").get_json()
+    assert len(d["sheets"]) == 2
+    assert d["descriptions"] == ["FIG. 1 is a perspective view of a shelf bracket;",
+                                 "FIG. 2 is a front view of the shelf bracket of FIG. 1;",
+                                 "FIG. 3 is a right side view of the shelf bracket of FIG. 1; and",
+                                 "FIG. 4 is a top view of the shelf bracket of FIG. 1."]
+    found = run_checks(client, d)
+    assert not [r for r in found if r["status"] != "pass"]
+    keys = {r["key"] for r in found}
+    assert {"figures", "matching", "missing"} <= keys and not {"depth", "shading"} & keys
+
+
+def test_main_views_that_disagree_are_caught():
+    params = pd.DrawingParams(view_mode="standard", view_set="main")
+    s = pd.draw_sheets(pd.prepare_mesh(BRACKET, params), params)
+    s.views[3] = s.views[1]             # the front view where the top view belongs
+    pdf = pd._render_sheets_pdf(s.views, s.scale, params, 2)
+    assert "matching" in [r.key for r in sheet_rules.check_pdf(pdf, names=[a[0] for a in s.angles]) if not r.ok]

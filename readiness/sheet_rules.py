@@ -111,9 +111,10 @@ def _bbox(mask):
     return (c[0], r[0], c[-1] + 1, r[-1] + 1) if len(r) else None
 
 
-def check_pdf(data: bytes, single=False) -> list[Rule]:
+def check_pdf(data: bytes, single=False, names=None) -> list[Rule]:
     """`single`: the file holds one view, not the standard set, so the rules about sets are left out.
-    Its label may be missing: a lone view is not numbered, 1.84(u)(1)."""
+    Its label may be missing: a lone view is not numbered, 1.84(u)(1).
+    `names`: the views in order, if the set is another one than the standard 7 or 8."""
     doc = pdfium.PdfDocument(data)
     px = DPI / MM
     out, views = [], []
@@ -189,7 +190,7 @@ def check_pdf(data: bytes, single=False) -> list[Rule]:
     r("margins", not margin_bad, "; ".join(margin_bad))
     r("sheet_numbers", not sheet_bad, "no sheet number on " + ", ".join(sheet_bad) if sheet_bad else "")
     if not single:
-        r("figures", labels in (list(range(1, 8)), list(range(1, 9))), f"found {labels}")
+        r("figures", labels in ([list(range(1, len(names) + 1))] if names else [list(range(1, 8)), list(range(1, 9))]), f"found {labels}")
     dirty = [(n, k) for n, k in ((n, _specks(a, px)) for n, a in views) if k > SPECKS]
     r("specks", not dirty, ", ".join(f"FIG. {n}: {k} specks" for n, k in dirty))
     low = min(heights) if heights else 0.0
@@ -200,7 +201,7 @@ def check_pdf(data: bytes, single=False) -> list[Rule]:
     r("crowding", blobs == 0, f"{blobs:.1f} mm² runs together" if blobs else "")
     r("separate", not gaps, "too close: " + ", ".join(gaps) if gaps else "")
     if not single:
-        bad = _mismatches(dict(views), px)
+        bad = _mismatches(dict(views), px, names)
         r("matching", not bad, "; ".join(bad))
     loose = _loose_fonts(data)
     r("fonts", not loose and not stray, "; ".join([f"font not embedded: {f}" for f in loose] + [f"text: {s}" for s in stray]))
@@ -212,19 +213,24 @@ def _specks(ink, px):
     return sum(1 for s in ndimage.find_objects(lab) if max(q.stop - q.start for q in s) < SPECK_MM * px)
 
 
-def _mismatches(v, px, tol_mm=0.6):
+def _mismatches(v, px, names=None, tol_mm=0.6):
     """Compare sizes and outlines between the views (order of the standard set:
     1 perspective, 2 front, 3 rear, 4 left, 5 right, 6 top, 7 bottom, and 8 rear perspective if there is one)."""
-    if sorted(v) not in (list(range(1, 8)), list(range(1, 9))):
+    known = {"front": 2, "rear": 3, "left side": 4, "right side": 5, "top": 6, "bottom": 7}
+    if sorted(v) not in ([list(range(1, len(names) + 1))] if names else [list(range(1, 8)), list(range(1, 9))]):
         return ["views could not be told apart"]
+    if names:
+        v = {known[n]: v[i] for i, n in enumerate(names, 1) if n in known}
     size = {k: (a.shape[1] / px, a.shape[0] / px) for k, a in v.items()}
     names = {2: "front", 3: "rear", 4: "left", 5: "right", 6: "top", 7: "bottom"}
     out = []
     for a, i, b, j in ((2, 0, 3, 0), (2, 0, 6, 0), (2, 0, 7, 0), (2, 1, 3, 1), (2, 1, 4, 1), (2, 1, 5, 1),
-                       (4, 0, 5, 0), (4, 0, 6, 1), (4, 0, 7, 1)):
-        if abs(size[a][i] - size[b][j]) > tol_mm:
+                       (4, 0, 5, 0), (4, 0, 6, 1), (4, 0, 7, 1), (5, 0, 6, 1)):
+        if a in size and b in size and abs(size[a][i] - size[b][j]) > tol_mm:
             out.append(f"{names[a]} {'wh'[i]} {size[a][i]:.1f} mm, {names[b]} {'wh'[j]} {size[b][j]:.1f} mm")
     for a, b, flip in ((2, 3, 1), (4, 5, 1), (6, 7, 0)):
+        if a not in v or b not in v:
+            continue
         A = ndimage.binary_fill_holes(v[a])
         B = np.flip(ndimage.binary_fill_holes(v[b]), axis=flip)
         h, w = max(A.shape[0], B.shape[0]), max(A.shape[1], B.shape[1])

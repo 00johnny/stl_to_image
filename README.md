@@ -40,9 +40,16 @@ Web app:
     run.bat                  # Windows (or double-click it)
 
 Then open http://localhost:5050 and drop in an STL file. It is drawn at once, and again
-whenever a setting changes. Shading lines are on by default on the page (off on the
-command line): design patents are expected to show the shape of curved surfaces, and
-adding shading after filing can count as new matter. The script finds Python 3.9+, creates the
+whenever a setting changes. Choose what you are filing first:
+
+| | Design patent | Utility patent |
+|---|---|---|
+| Starts with | every side, 8 figures, shading lines on | perspective, front, right side and top, shading off |
+| Figure descriptions | "... showing the new design" | "... view of the part of FIG. 1" |
+| Checks | lines, sheet rules, and whether the views explain the shape | lines and sheet rules |
+| Still to do by hand | review by an attorney or illustrator | the same, plus part numbers with lead lines, and any section, exploded or enlarged views |
+
+On the command line shading is always off unless asked for. The script finds Python 3.9+, creates the
 virtual environment, installs the dependencies and starts the app. Later runs
 skip whatever is already done, and reinstall only when `requirements.txt`
 changes.
@@ -73,6 +80,8 @@ shading or the light direction, are for the command line or the `params` of `/ap
 | `crease_angle_deg` | Edges are drawn where surfaces meet at more than this angle. Lower = more lines on curved areas, higher = fewer. |
 | `hlr_resolution` | Depth-buffer size used for the visibility test. Raise (up to 6000) for very fine detail. |
 | `line_width_outline` / `line_width_detail` | Weight in points of the outside outline and of every edge inside it. Inside edges get thinner on their own where they are packed closely, such as small lettering. |
+| `patent_type` | `design` or `utility`: the wording of the figure descriptions and which checks run. |
+| `view_set` | `all` sides, or `main` for perspective, front, right side and top only. |
 | `rear_perspective` | Adds FIG. 8, the view from the opposite corner. On by default. |
 | `smoothing` | `auto` smooths only surfaces that are rough like a scan, `on` always, `off` never. |
 | `shading` | `none`, `contour`, `hatch` or `stipple`. |

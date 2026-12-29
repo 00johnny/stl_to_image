@@ -114,11 +114,21 @@
       <input type="file" id="file-input" accept=".stl" hidden />
     </div>
 
+    <fieldset>
+      <legend class="legend">What are you filing?</legend>
+      <div class="choice">
+        <label><input type="radio" name="patent_type" value="design" checked />Design patent</label>
+        <label><input type="radio" name="patent_type" value="utility" />Utility patent</label>
+      </div>
+      <p class="hint" id="type-hint"></p>
+    </fieldset>
+
     <div class="field">
       <label for="views">Drawings</label>
       <select id="views">
         <option value="8" selected>Full set, 8 figures</option>
         <option value="7">Full set, 7 figures</option>
+        <option value="4">Main views, 4 figures</option>
         <option value="1">One view only</option>
       </select>
       <p class="hint" id="views-hint">All six sides, plus a view from above and one from behind and below.</p>
@@ -136,7 +146,7 @@
         <label><input type="radio" name="shading" value="contour" checked />On</label>
         <label><input type="radio" name="shading" value="none" />Off</label>
       </div>
-      <p class="hint">Design patents: leave on, since they show which surfaces are curved. Utility patents: your choice.</p>
+      <p class="hint" id="shading-hint"></p>
     </fieldset>
 
     <fieldset>
@@ -231,7 +241,7 @@
       <div>
         <h2>Download</h2>
         <div class="downloads">
-          <button type="button" class="btn primary" data-fmt="pdf">PDF sheets for filing</button>
+          <button type="button" class="btn primary" data-fmt="pdf">PDF sheets</button>
           <button type="button" class="btn" data-fmt="svg">SVG to edit</button>
           <button type="button" class="btn" data-fmt="png">PNG picture</button>
         </div>
@@ -239,8 +249,10 @@
       <div>
         <h2>Check these yourself</h2>
         <ul class="own">
-          <li id="own-front">FIG. 2 shows the front, right way up.</li>
-          <li>The file holds only what you want to patent. Everything in it is drawn as part of the design.</li>
+          <li id="own-front"></li>
+          <li data-for="design">The file holds only what you want to patent. Everything in it is drawn as part of the design.</li>
+          <li data-for="utility">Every feature named in your claims can be seen in a figure. Inside parts may need a section view, which this app doesn't draw.</li>
+          <li data-for="utility">Part numbers with lead lines still have to be added, matching your description. Download the SVG to add them.</li>
           <li>A patent attorney or illustrator has looked the sheets over. These checks are the app's own, not the patent office's.</li>
         </ul>
       </div>
@@ -248,7 +260,7 @@
         <h2>Figure descriptions</h2>
         <p id="descriptions"></p>
         <button type="button" class="btn" id="copy">Copy text</button>
-        <p class="hint">A design application lists these. Have your attorney confirm the wording.</p>
+        <p class="hint">For the "Brief Description of the Drawings" in your application. Have your attorney confirm the wording.</p>
       </div>
     </div>
   </section>
@@ -273,6 +285,8 @@
     const single = $('views').value === '1';
     return {
       view_mode: single ? 'single' : 'standard',
+      patent_type: picked('patent_type'),
+      view_set: $('views').value === '4' ? 'main' : 'all',
       rear_perspective: $('views').value === '8',
       show_figure_label: !single || !!$('figure_label').value.trim(),
       figure_label: $('figure_label').value.trim(),
@@ -292,10 +306,19 @@
 
   function syncControls() {
     const views = $('views').value, single = views === '1';
+    const utility = form.querySelector('input[name=patent_type]:checked').value === 'utility';
+    $('type-hint').textContent = utility
+      ? 'Protects how it works. Starts with the main views and no shading.'
+      : 'Protects how it looks. Starts with every side, shaded.';
+    $('shading-hint').textContent = utility
+      ? 'Optional. Turn on if it makes the shape easier to understand.'
+      : 'Leave on: they show which surfaces are curved, and adding them after filing can be refused.';
+    document.querySelectorAll('[data-for]').forEach(el => { el.hidden = el.dataset.for !== (utility ? 'utility' : 'design'); });
     $('label-field').hidden = !single;
     $('views-hint').textContent = {
       8: 'All six sides, plus a view from above and one from behind and below.',
       7: 'All six sides and a view from above. Recesses at the back or underneath may be unclear.',
+      4: 'Perspective, front, right side and top. Choose the full set if other sides matter.',
       1: 'On its own sheet. Set the angle under Fine tuning.',
     }[views];
     $('front-hint').textContent = single ? 'Turns the part under the view.' : 'Turn the part until FIG. 2 shows its front.';
@@ -306,6 +329,12 @@
       out.textContent = s.value + out.dataset.unit;
     });
   }
+  // Each type starts from its usual setup. Both settings can still be changed afterwards.
+  form.querySelectorAll('input[name=patent_type]').forEach(el => el.addEventListener('change', () => {
+    const utility = el.value === 'utility';
+    if ($('views').value !== '1') $('views').value = utility ? '4' : '8';
+    form.querySelector(`input[name=shading][value=${utility ? 'none' : 'contour'}]`).checked = true;
+  }));
   form.addEventListener('input', syncControls);
   form.addEventListener('change', () => { syncControls(); redraw(); });
   form.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.type === 'text') e.target.blur(); });

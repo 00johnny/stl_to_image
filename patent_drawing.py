@@ -60,7 +60,8 @@ class DrawingParams:
         view_elevation: float = 30.0,      # 90 = top, -90 = bottom
         projection: str = "orthographic",  # "orthographic" or "perspective"
         fov_deg: float = 35.0,             # perspective only
-        rear_perspective: bool = True,     # standard set: add FIG. 8, seen from behind and below
+        view_set: str = "all",             # standard set: "all" sides, or "main" (perspective, front, right, top)
+        rear_perspective: bool = True,     # all sides: add FIG. 8, seen from behind and below
         # Model orientation
         up_axis: str = "z",                # which STL axis points up: "z" or "y"
         model_rotation_deg: float = 0.0,   # spin about the up axis to choose the "front"
@@ -85,6 +86,7 @@ class DrawingParams:
         views_per_sheet: int = 2,          # PDF sheets of the standard set: 1 or 2
         show_figure_label: bool = True,
         figure_label: str = "FIG. 1",
+        patent_type: str = "design",       # "design" or "utility": wording of the figure descriptions, and the checks
         sheet_title: str = "",             # PDF sheets: printed in the top margin, 37 CFR 1.84(c)
         sheet_id: str = "",                # the same: inventor's name, docket or application number
         # Legacy fields from the first version (accepted, ignored)
@@ -116,6 +118,8 @@ STANDARD_VIEWS = [
     ("top", 0.0, 90.0),
     ("bottom", 0.0, -90.0),
 ]
+
+MAIN_VIEWS = ("perspective", "front", "right side", "top")
 
 # USPTO sheet (37 CFR 1.84): US letter, margins top 1", left 1", right 5/8", bottom 3/8"
 SHEET_W, SHEET_H = 8.5, 11.0
@@ -1514,6 +1518,8 @@ def _single_scale(prep, extents, params):
 def _standard_angles(params):
     az0, el0 = float(params.view_azimuth), float(params.view_elevation)
     out = [(n, az0 if az is None else az, el0 if el is None else el) for n, az, el in STANDARD_VIEWS]
+    if params.view_set == "main":
+        return [v for v in out if v[0] in MAIN_VIEWS]
     if params.rear_perspective:
         # The opposite corner: it shows how deep recesses in the rear, left and bottom
         # are, which none of the seven views does.
@@ -1614,7 +1620,7 @@ def _seen_from(azimuth, elevation):
 
 
 def figure_descriptions(params: DrawingParams) -> list[str]:
-    """The sentences that go with the standard set in the text of a design application."""
+    """The sentences that go with the standard set in the text of the application."""
     title = str(params.sheet_title).strip() or "[title of the article]"
     if title[1:2].islower():
         title = title[0].lower() + title[1:]        # it lands in the middle of a sentence
@@ -1623,9 +1629,19 @@ def figure_descriptions(params: DrawingParams) -> list[str]:
     usual = {"front": "front elevational", "rear": "rear elevational", "left side": "left side elevational",
              "right side": "right side elevational", "top": "top plan", "bottom": "bottom plan"}
     out = []
+    if params.patent_type == "utility":
+        for i, (name, az, el) in enumerate(_standard_angles(params), 1):
+            kind = _seen_from(az, el) + " perspective" if name == "rear perspective" else name
+            thing = title if i == 1 else "the " + title.split(" ", 1)[-1] + " of FIG. 1"
+            out.append(f"FIG. {i} is a {kind} view of {thing}")
+        return _as_list(out)
     for i, (name, az, el) in enumerate(_standard_angles(params), 1):
         kind = usual.get(name) or _seen_from(az, el) + " perspective"
         out.append(f"FIG. {i} is a {kind} view " + (f"of {title}, showing the new design" if i == 1 else "thereof"))
+    return _as_list(out)
+
+
+def _as_list(out):
     return [t + (";" if i < len(out) - 2 else "; and" if i == len(out) - 2 else ".") for i, t in enumerate(out)]
 
 

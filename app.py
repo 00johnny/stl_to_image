@@ -36,6 +36,8 @@ BOOL_FIELDS = {"show_figure_label", "rear_perspective"}
 TEXT_FIELDS = {"figure_label": 40, "sheet_title": 60, "sheet_id": 60}      # longest allowed
 CHOICE_FIELDS = {
     "view_mode": {"single", "standard"},
+    "view_set": {"all", "main"},
+    "patent_type": {"design", "utility"},
     "output_format": {"png", "svg", "pdf"},
     "projection": {"orthographic", "perspective", "isometric"},
     "up_axis": {"z", "y"},
