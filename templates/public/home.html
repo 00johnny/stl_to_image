@@ -1,0 +1,62 @@
+{% extends "public/_base.html" %}
+{% block content %}
+<div class="text">
+  <h1>Turn your STL file into patent drawings</h1>
+  <p class="lead">Upload a 3D model and get black and white line drawings of every side, on letter-size sheets made to the
+    US patent office's drawing rules.</p>
+  <p class="lead"><a class="btn big" href="/draw">Choose an STL file</a></p>
+  <p class="small">No account and no charge. A simple part takes a few seconds.</p>
+</div>
+
+<figure class="desk two">
+  <img src="/static/examples/knob-model.png" width="780" height="780" alt="A 3D model of a round control knob with a fluted grip, in blue" />
+  <img src="/static/examples/knob-sheet-1.png" width="1041" height="1347" alt="Patent drawing sheet 1 of 4 of the same knob: FIG. 1 in perspective and FIG. 2 from the front, in black lines with shading" />
+  <figcaption>A sample control knob: the STL file, and the first of its four finished sheets.
+    <a href="/stl-to-patent-drawings#sheets">See all four</a>.</figcaption>
+</figure>
+
+<div class="text">
+  <h2>What you get</h2>
+  <ul>
+    <li><strong>Every side, at one scale.</strong> Front, rear, left, right, top and bottom, plus a perspective view from above and one from
+      behind and below. Lines you couldn't see from that side are left out.</li>
+    <li><strong>Shading lines that follow the surface,</strong> so that curved and flat areas can be told apart. You can turn them off.</li>
+    <li><strong>Sheets ready to print or upload.</strong> PDF with margins, sheet numbers and figure numbers, or SVG to edit in
+      Inkscape or Illustrator.</li>
+    <li><strong>The figure descriptions</strong> to go with them in your application.</li>
+    <li><strong>A check of every drawing</strong> against your model and against the drawing rules in
+      <a href="https://www.govinfo.gov/content/pkg/CFR-2025-title37-vol1/pdf/CFR-2025-title37-vol1-sec1-84.pdf">37 CFR 1.84</a>.
+      Problems are marked on the sheet.</li>
+  </ul>
+
+  <h2>No AI in the drawings</h2>
+  <p>Image generators can invent details. Here every line is computed from the shape in your file, so the views agree with each other
+    and the same file gives the same drawing each time.</p>
+
+  <h2>For design and utility patents</h2>
+  <p>For a design patent you start with all eight figures and shading. For a utility patent you start with four main views without
+    shading, and you can add part numbers: click a spot on the part, type its number, and the lead line is drawn for you.</p>
+</div>
+
+<figure class="desk two">
+  <img src="/static/examples/bracket-model.png" width="780" height="780" loading="lazy" alt="A 3D model of an L-shaped shelf bracket with four screw holes and a rib, in blue" />
+  <img src="/static/examples/bracket-sheet-1.png" width="1041" height="1347" loading="lazy" alt="Utility patent drawing sheet of the same bracket, with the numbers 10 to 18 pointing at its base, wall, rib and holes" />
+  <figcaption>A sample shelf bracket, drawn for a utility patent with part numbers.</figcaption>
+</figure>
+
+<div class="text">
+  <h2>What happens to your file</h2>
+  <p>It is used only to make your drawings. It is removed from the server {{ keep_minutes }} minutes after you last use it, and
+    your drawings can only be opened through a random address that only your browser is given.</p>
+
+  <h2>What it doesn't do</h2>
+  <p>It doesn't draw section views, exploded views, enlarged details, or broken lines for parts you don't claim. No tool can promise that the patent office will
+    accept a drawing, so have a patent attorney or illustrator look over the sheets before you file.</p>
+
+  <h2>Read more</h2>
+  <ul>
+    <li><a href="/stl-to-patent-drawings">How to turn an STL file into patent drawings, step by step</a></li>
+    <li><a href="/questions">Common questions, with short answers</a></li>
+  </ul>
+</div>
+{% endblock %}

@@ -15,6 +15,7 @@ from werkzeug.middleware.proxy_fix import ProxyFix
 
 load_dotenv()
 
+import public_pages
 import settings
 from patent_drawing import STANDARD_VIEWS, DrawingParams, PartNumber
 from visitors import Shelf, TooMany, Turnstile
@@ -46,7 +47,12 @@ def protect(resp):
     resp.headers["X-Content-Type-Options"] = "nosniff"
     resp.headers["Referrer-Policy"] = "same-origin"
     resp.headers["X-Frame-Options"] = "DENY"
-    resp.headers["Cache-Control"] = "no-store"          # drawings of unfiled inventions stay out of every cache
+    if request.endpoint == "static":
+        resp.headers["Cache-Control"] = "public, max-age=86400"
+    else:
+        resp.headers["Cache-Control"] = "no-store"      # drawings of unfiled inventions stay out of every cache
+    if not (SETTINGS.public and SETTINGS.site_url) or request.path.startswith("/api/"):
+        resp.headers["X-Robots-Tag"] = "noindex"        # search engines may not list it
     if resp.mimetype == "text/html" and "nonce" in g:
         resp.headers["Content-Security-Policy"] = (
             f"default-src 'none'; script-src 'nonce-{g.nonce}'; style-src 'nonce-{g.nonce}'; img-src 'self'; connect-src 'self'; "
@@ -148,8 +154,27 @@ def _clean_params(raw: dict) -> dict:
 
 @app.route("/")
 def index():
+    """On someone's own computer the drawing page itself, on a public server a page that explains it."""
+    return public_pages.show(public_pages.HOME, SETTINGS) if SETTINGS.public else draw_page()
+
+
+@app.route("/draw")
+def draw_page():
     return render_template("index.html", nonce=g.nonce, max_mb=SETTINGS.max_upload_mb,
-                           keep_minutes=round(SETTINGS.keep_minutes) if SETTINGS.public else None)
+                           keep_minutes=round(SETTINGS.keep_minutes) if SETTINGS.public else None,
+                           page=public_pages.DRAW if SETTINGS.public else None, site_url=SETTINGS.site_url)
+
+
+@app.route("/<name>")
+def public_page(name):
+    """The guide, the questions, robots.txt and sitemap.xml. Only a public server has them."""
+    if not SETTINGS.public:
+        abort(404)
+    if name == "robots.txt":
+        return public_pages.robots(SETTINGS)
+    if name == "sitemap.xml" and SETTINGS.site_url:
+        return public_pages.sitemap(SETTINGS)
+    return public_pages.show(public_pages.find(name) or abort(404), SETTINGS)
 
 
 def _read_request():
@@ -304,6 +329,8 @@ def drawing_check(key, step):
 
 @app.errorhandler(404)
 def not_found(_e):
+    if SETTINGS.public and not request.path.startswith("/api/"):
+        return public_pages.show(public_pages.LOST, SETTINGS), 404
     return jsonify({"error": "This drawing is no longer in memory. Change a setting or drop the file in again to redraw it."}), 404
 
 

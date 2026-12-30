@@ -133,7 +133,7 @@ def test_total_size_is_limited(server):
 
 def test_page_and_answers_carry_protective_headers(server):
     client = server()
-    page = client.get("/", base_url="https://drawings.example")
+    page = client.get("/draw", base_url="https://drawings.example")
     policy, text = page.headers["Content-Security-Policy"], page.get_data(as_text=True)
     nonce = policy.split("'nonce-")[1].split("'")[0]
     assert text.count("<script") == text.count(f'<script nonce="{nonce}"') == 1 and " onsubmit=" not in text
