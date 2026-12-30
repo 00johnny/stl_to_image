@@ -33,7 +33,7 @@ def test_turned_and_titled_part_passes(client):
     d = new(client, up_axis="y", model_rotation_deg=90, sheet_title="Shelf $bracket$", sheet_id="Docket 12").get_json()
     assert len(d["sheets"]) == 4 and len(d["descriptions"]) == 8
     assert client.get(d["sheets"][3]).mimetype == "image/png"
-    text = PdfReader(io.BytesIO(client.get(f"/api/drawings/{d['id']}/sheets.pdf").data)).pages[2].extract_text()
+    text = PdfReader(io.BytesIO(client.get(d["pdf"]).data)).pages[2].extract_text()
     assert "Shelf $bracket$" in text and "Docket 12" in text and "3/4" in text
     found = run_checks(client, d)
     assert {r["key"] for r in found} >= {"missing", "false", "depth", "shading", "margins"}

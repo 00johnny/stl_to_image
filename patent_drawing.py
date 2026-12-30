@@ -687,7 +687,7 @@ def _crossings(px, py, depth, faces, normals, adj_faces, ids, max_angle_deg):
     # Where two faces only just miss each other, try the ones next to them.
     miss = pair[near & ~hit]
     if len(miss):
-        beside = np.full((len(faces), 4), -1)
+        beside = np.full((len(faces), 4), -1, dtype=np.int64)
         beside[:, 3] = np.arange(len(faces))
         half = np.concatenate([adj_faces, adj_faces[:, ::-1]])
         half = half[np.isin(half[:, 0], miss)]

@@ -29,6 +29,9 @@
     #drop-zone:hover, #drop-zone.dragover { border-color: var(--accent); background: var(--accent-soft); }
     #drop-zone.has-file { padding: 10px 12px; border-style: solid; border-color: var(--line); text-align: left; }
     #drop-zone small { display: block; color: var(--muted); }
+    .demo { background: var(--accent-soft); border-radius: 6px; padding: 10px 12px; margin-top: 10px; font-size: 13px; display: grid; gap: 6px; }
+    .samples { display: flex; flex-wrap: wrap; gap: 4px 12px; }
+    #demo-state { color: var(--muted); }
     .field > label, .legend { display: flex; justify-content: space-between; font-weight: 600; margin-bottom: 5px; }
     .field output { font-weight: 400; color: var(--muted); }
     input[type=text], select { width: 100%; padding: 7px 9px; border: 1px solid #b4bdc7; border-radius: 6px; background: #fff; }
@@ -133,6 +136,12 @@
       <button type="button" id="drop-zone"><strong id="file-name">Choose an STL file</strong><small id="file-info">or drop one anywhere on this page</small></button>
       <input type="file" id="file-input" accept=".stl" hidden />
       {% if keep_minutes %}<p class="hint">Your file is used only to make your drawings. It is removed from the server {{ keep_minutes }} minutes after you last use it.</p>{% endif %}
+      {% if demo %}<div class="demo">
+        <p><strong>Demo.</strong> The drawings are made on your own computer. Your file is not sent anywhere.</p>
+        <p>No STL file? Try one of these:</p>
+        <p class="samples">{% for path, name in demo %}<button type="button" class="link" data-sample="{{ path }}">{{ name }}</button> {% endfor %}</p>
+        <p id="demo-state" role="status"></p>
+      </div>{% endif %}
     </div>
 
     <fieldset>
@@ -309,6 +318,7 @@
   </section>
 </div>
 
+{% if demo %}<script src="demo.js" defer></script>{% endif %}
 <script nonce="{{ nonce }}">
   const $ = id => document.getElementById(id);
   const form = $('settings');
@@ -508,7 +518,7 @@
     $('empty').hidden = true;
     $('results').hidden = false;
     $('sheets').classList.toggle('one', answer.sheets.length === 1);
-    pdfOf = i => `/api/drawings/${answer.id}/sheets.pdf#page=${i + 1}`;
+    pdfOf = i => `${answer.pdf}#page=${i + 1}`;
     $('sheets').replaceChildren(...pictures.map(p => make('a', { className: 'sheet', target: '_blank' }, p)));
     placed = answer.numbers;
     showNumbers();

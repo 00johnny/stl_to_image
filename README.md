@@ -32,6 +32,15 @@ repeatable.
 - **Large files** — a 3.5 million-triangle STL takes about 10 s to load and
   2–3 s per view on a 2-core machine. No GPU needed.
 
+## Online demo
+
+https://00johnny.github.io/stl_to_image/ is the same page and the same drawing engine, running
+inside the visitor's browser. There is no server: an STL file never leaves the visitor's
+computer. The first visit downloads about 40 MB. After that a full design set takes roughly
+20 to 30 seconds, files can be up to 20 MB, and the two checks that compare every line with the
+part are not run. `demo/build.py` builds it and says how to try it on your own computer. The
+workflow "Online demo" publishes it after each change to `main`.
+
 ## Use
 
 Web app:
