@@ -67,6 +67,34 @@ all visitors look like one, unless you set `trusted_proxies` in the Caddyfile an
 `HOST=0.0.0.0 ./run.sh` lets others reach port 5050 directly, for a short test. There is no HTTPS then, so
 anyone on the way can read the files: use it only with parts that are no secret.
 
+## Getting found by Google, Bing and AI assistants
+
+A public server has a start page at `/`, the app at `/draw`, a guide and common questions. Until you say
+where the site lives, it asks search engines to stay away, so a test server doesn't end up in search results.
+When it is ready for everyone:
+
+1. Read the pages. They say what the app does, that it is free, and how long files are kept.
+   They are in `templates/public/`.
+2. Add your address to `/opt/stl_to_image/.env`, then restart the service:
+
+        SITE_URL=https://drawings.example.com
+
+   `https://your-domain/sitemap.xml` now lists the pages.
+3. **Google:** add the domain in [Search Console](https://search.google.com/search-console), prove that it is yours with the DNS record
+   it gives you, and submit `sitemap.xml` under Sitemaps.
+4. **Bing:** do the same in [Bing Webmaster Tools](https://www.bing.com/webmasters). It can take the site over from Search Console.
+
+AI assistants need no separate sign-up. `robots.txt` lets every crawler read the pages, including those of
+[ChatGPT search](https://developers.openai.com/api/docs/bots) and Claude, but not the drawings. It also lets AI companies train on the
+pages. If you don't want that, add `User-agent: GPTBot` and `Disallow: /` in `robots()` in `public_pages.py`: ChatGPT search uses another
+crawler and still works. There is no `llms.txt`, because
+[Google ignores it](https://developers.google.com/search/docs/fundamentals/ai-optimization-guide).
+If Cloudflare is in front, check under Security > Settings that it doesn't block AI search crawlers.
+
+Being listed takes days to weeks and is never certain. Links from other sites help the most.
+
+The example pictures come from `python -m readiness.website_examples` (needs `requirements-dev.txt`). Run it again when drawings look different.
+
 ## Before you share the link
 
 Anyone who uploads an invention that is not filed yet trusts you with it. The page says how long

@@ -8,6 +8,7 @@ so does listening on anything but this computer. Every value can be set by itsel
 
 import os
 from dataclasses import dataclass
+from urllib.parse import urlsplit
 
 import psutil
 
@@ -31,6 +32,7 @@ class Settings:
     keep_minutes: float     # a drawing is forgotten this long after it was last used
     keep_drawings: int
     keep_mb: int            # and sooner if all of them together need more memory than this
+    site_url: str = ""      # where the public finds it, "https://drawings.example.com". Empty: search engines are kept out
 
 
 def read(env=os.environ) -> Settings:
@@ -61,4 +63,17 @@ def read(env=os.environ) -> Settings:
         keep_minutes=number("KEEP_MINUTES", 240, 30, float),
         keep_drawings=number("KEEP_DRAWINGS", 12, 60),
         keep_mb=number("KEEP_MB", 2000, 1000),
+        site_url=_address(env.get("SITE_URL") or ""),
     )
+
+
+def _address(text: str) -> str:
+    text = text.strip().rstrip("/")
+    try:
+        parts = urlsplit(text)
+        good = parts.scheme in ("http", "https") and parts.hostname and text == f"{parts.scheme}://{parts.netloc}"
+    except ValueError:
+        good = False
+    if text and not good:
+        raise SystemExit(f"ERROR: SITE_URL in .env has to look like https://drawings.example.com, not {text!r}.")
+    return text

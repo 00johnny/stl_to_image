@@ -1,0 +1,12 @@
+<title>{{ page.title }}</title>
+  {% if page.description %}<meta name="description" content="{{ page.description }}" />{% endif %}
+  {% if site_url and page.path %}
+  <link rel="canonical" href="{{ site_url }}{{ page.path }}" />
+  <meta property="og:type" content="website" />
+  <meta property="og:site_name" content="Patent Drawing Converter" />
+  <meta property="og:title" content="{{ page.title }}" />
+  <meta property="og:description" content="{{ page.description }}" />
+  <meta property="og:url" content="{{ site_url }}{{ page.path }}" />
+  <meta property="og:image" content="{{ site_url }}/static/examples/cover.png" />
+  <meta name="twitter:card" content="summary_large_image" />
+  {% endif %}

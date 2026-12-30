@@ -1,0 +1,58 @@
+{% extends "public/_base.html" %}
+{% block content %}
+<div class="text">
+  <h1>Common questions about patent drawings from an STL file</h1>
+
+  <h2>Filing</h2>
+  <h3 id="accepted">Will the patent office accept these drawings?</h3>
+  <p>Nobody can promise that. The sheets are laid out to the drawing rules in
+    <a href="https://www.govinfo.gov/content/pkg/CFR-2025-title37-vol1/pdf/CFR-2025-title37-vol1-sec1-84.pdf">37 CFR 1.84</a> and
+    checked against them, but an examiner also judges whether they show your invention clearly and completely. Have a patent attorney or illustrator look them over first.</p>
+
+  <h3 id="stl">Can I file the STL file itself?</h3>
+  <p>Not in place of drawings. The rules ask for black line drawings on numbered sheets, so a 3D model has to be turned into those first.</p>
+
+  <h3 id="views">How many views does a design patent need?</h3>
+  <p>Enough to show the complete appearance of the design. Usually that means front, rear, left, right, top and bottom, and at least one
+    perspective view. A view may be left out if it would only repeat another, such as a mirror-image side, but the application has to say so
+    (<a href="https://www.uspto.gov/web/offices/pac/mpep/s1503.html">MPEP 1503.02</a>). The app draws all six sides and two perspective views.</p>
+
+  <h3 id="shading">Do design patent drawings need shading?</h3>
+  <p>Usually, for anything with curved surfaces or openings. Shading shows the shape of a surface and tells open areas from solid ones. Adding it after filing may count as
+    new matter, which is not allowed. That is why it is on from the start here for design patents.</p>
+
+  <h3 id="photos">Can I use a photo or a rendering instead?</h3>
+  <p>Black and white photographs are normally not permitted, except where a photograph is the only practical way to show the invention, 37 CFR 1.84(b).
+    A shaded computer rendering isn't a line drawing either.</p>
+
+  <h3 id="outside">Can I use them outside the United States?</h3>
+  <p>The sheets are made for US rules, on US letter paper. Other patent offices have their own, so check those first. The SVG files can be placed on other paper.</p>
+
+  <h2>The app</h2>
+  <h3 id="ai">Does it use AI?</h3>
+  <p>No. Every line is computed from the shape in your file. The same file with the same settings gives the same drawing.</p>
+
+  <h3 id="private">What happens to my file?</h3>
+  <p>It is sent to the server, used only to make your drawings, and removed {{ keep_minutes }} minutes after you last use it. Your drawings
+    can only be opened through a random address that only your browser is given. If your invention isn't filed yet,
+    ask your attorney before you upload it to this or any other website.</p>
+
+  <h3 id="cost">What does it cost?</h3>
+  <p>Nothing, and you don't need an account.</p>
+
+  <h3 id="files">Which files can I use?</h3>
+  <p>STL files up to {{ max_mb }} MB. Most CAD and 3D printing programs can export one, including Fusion, SolidWorks, Onshape, FreeCAD, Blender and Tinkercad.
+    See <a href="/stl-to-patent-drawings#export">how to export a clean one</a>.</p>
+
+  <h3 id="scans">Does it work with 3D scans?</h3>
+  <p>Yes. A rough surface is smoothed before drawing, and the page tells you when that was done. Very shallow details may be lost.</p>
+
+  <h3 id="edit">Can I edit the drawings?</h3>
+  <p>Yes. Download the SVG files and open them in Inkscape, Illustrator or another vector program. Every line can be moved or removed.</p>
+
+  <h3 id="missing">What can't it draw?</h3>
+  <p>Section views, exploded views, enlarged details, and broken lines for parts that you show but don't claim. Everything in your file is drawn in solid lines.</p>
+
+  <p class="lead"><a class="btn big" href="/draw">Draw your part</a></p>
+</div>
+{% endblock %}

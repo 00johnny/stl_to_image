@@ -1,0 +1,80 @@
+{% extends "public/_base.html" %}
+{% block content %}
+<article>
+<div class="text">
+  <h1>How to turn an STL file into patent drawings</h1>
+  <p class="lead">You need a clean STL file, the right set of views, and sheets that follow the patent office's drawing rules.
+    Here is the whole way, with a control knob as the example.</p>
+
+  <h2 id="export">1. Export a clean STL file</h2>
+  <ul>
+    <li><strong>Include only what you want to patent.</strong> Everything in the file is drawn. Hide screws, stands and other parts first.</li>
+    <li><strong>Export at a fine resolution.</strong> An STL file stores flat triangles, not true curves, so a coarse export turns a circle
+      into a polygon. If you have the original CAD model, export it again with the finest setting that stays under {{ max_mb }} MB.</li>
+    <li><strong>A 3D scan works too.</strong> Its rough surface is smoothed before drawing, but shallow details may be lost. The CAD model is better if there is one.</li>
+  </ul>
+
+  <h2 id="type">2. Choose design or utility</h2>
+  <p>A design patent protects how something looks. A utility patent protects how it works. The drawings differ:</p>
+  <div class="scroll"><table>
+    <tr><th></th><th>Design patent</th><th>Utility patent</th></tr>
+    <tr><th>Views</th><td>Enough to show the complete appearance, usually every side and a perspective view</td><td>Those needed to understand the invention</td></tr>
+    <tr><th>Shading</th><td>Usually needed to show the shape of the surfaces</td><td>Often left out</td></tr>
+    <tr><th>Part numbers</th><td>Usually none</td><td>One for each part your description mentions</td></tr>
+    <tr><th>The app starts with</th><td>8 figures, shading on</td><td>4 figures, shading off</td></tr>
+  </table></div>
+
+  <h2 id="front">3. Stand the part up</h2>
+  <p><a href="/draw">Drop your file into the app</a>. The sheets appear by themselves. If the part lies on its back, change which way is up.
+    Then turn it until FIG. 2 shows its front, because the left, right, top and rear views all follow from that.</p>
+</div>
+
+<figure class="desk four" id="sheets">
+  {% set shows = ["FIG. 1 in perspective and FIG. 2 from the front", "FIG. 3 and FIG. 4, two more sides", "FIG. 5, another side, and FIG. 6 from the top",
+                  "FIG. 7 from the bottom and FIG. 8 from behind and below"] %}
+  {% for s in shows %}<img src="/static/examples/knob-sheet-{{ loop.index }}.png" width="1041" height="1347" loading="lazy" alt="Sheet {{ loop.index }} of 4 of the control knob: {{ s }}" />
+  {% endfor %}
+  <figcaption>The full set for a design patent: eight figures on four sheets, all at the same scale.</figcaption>
+</figure>
+
+<div class="text">
+  <h2 id="shading">4. Check the shading</h2>
+  <p>For a design patent, look at whether someone who has never seen the part could tell curved surfaces from flat ones, and openings
+    from solid areas. The patent office's examining manual says that a design filed without the shading it needs may be found unclear, and that adding shading later
+    may count as new matter, which is not allowed
+    (<a href="https://www.uspto.gov/web/offices/pac/mpep/s1503.html">MPEP 1503.02</a>). So settle it before you file.</p>
+
+  <h2 id="numbers">5. Add part numbers, for a utility patent</h2>
+  <p>Press "Add part numbers", click a spot on the part and type a number. The app looks for a free place and draws the lead line,
+    and you can drag the number elsewhere. Give a part the same number in every figure, and use only numbers that
+    your written description explains.</p>
+
+  <h2 id="rules">6. Go through the drawing rules</h2>
+  <p>These are the main ones from
+    <a href="https://www.govinfo.gov/content/pkg/CFR-2025-title37-vol1/pdf/CFR-2025-title37-vol1-sec1-84.pdf">37 CFR 1.84</a>.
+    The app lays the sheets out to match and then measures the finished PDF again.</p>
+  <div class="scroll"><table>
+    <tr><th>Rule</th><th>What it asks for</th></tr>
+    <tr><td>Ink, 1.84(a)</td><td>Solid black lines on white, unless color is the only practical way to show it</td></tr>
+    <tr><td>Paper, 1.84(f)</td><td>8½ by 11 inches or A4, the same for all sheets</td></tr>
+    <tr><td>Margins, 1.84(g)</td><td>At least 1 inch at the top and left, ⅝ inch at the right and ⅜ inch at the bottom, with no frame around the drawing</td></tr>
+    <tr><td>Shading, 1.84(m)</td><td>Thin, spaced lines, with the light from the upper left. No solid black areas, with few exceptions</td></tr>
+    <tr><td>Part numbers, 1.84(p)</td><td>At least ⅛ inch high, and clear of the lines of the drawing</td></tr>
+    <tr><td>Lead lines, 1.84(q)</td><td>As short as possible, and never crossing each other</td></tr>
+    <tr><td>Sheet numbers, 1.84(t)</td><td>1/4, 2/4 and so on, at the top in the middle</td></tr>
+    <tr><td>Figure numbers, 1.84(u)</td><td>FIG. 1, FIG. 2 and so on, in order. A single drawing has none</td></tr>
+  </table></div>
+  <p>The app lists what passed and marks problems on the sheet. These are the app's own checks, not an approval by the patent office.</p>
+
+  <h2 id="descriptions">7. Download the sheets and the figure descriptions</h2>
+  <p>Take the PDF for filing and the SVG if someone will edit the lines. An application also needs a sentence for each figure.
+    The app writes them. For the knob they are:</p>
+  <ul class="quote">{% for d in descriptions %}<li>{{ d }}</li>{% endfor %}</ul>
+
+  <h2 id="review">8. Have them looked over</h2>
+  <p>You can't add new content to the drawings after filing, so ask a patent attorney or illustrator to look at the sheets first.
+    They should also decide whether something belongs in broken lines because you don't claim it, or whether you need a section view. The app draws neither.</p>
+  <p class="lead"><a class="btn big" href="/draw">Draw your part</a></p>
+</div>
+</article>
+{% endblock %}

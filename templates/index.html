@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Patent Drawing Converter</title>
+  {% if page %}{% include "public/_head.html" %}{% else %}<title>Patent Drawing Converter</title>{% endif %}
   <style nonce="{{ nonce }}">
     :root {
       --ink: #1b1f24; --muted: #5c6570; --line: #d5dae0; --panel: #fff; --desk: #e6e9ed;
@@ -21,6 +21,7 @@
     .side.left { border-right: 1px solid var(--line); }
     .side.right { border-left: 1px solid var(--line); }
     h1 { font-size: 16px; }
+    nav a { color: var(--accent); }
     h2 { font-size: 14px; margin-bottom: 8px; }
     .hint { color: var(--muted); font-size: 12.5px; margin-top: 5px; }
 
@@ -128,6 +129,7 @@
 
   <form class="side left" id="settings">
     <h1>Patent Drawing Converter</h1>
+    {% if page %}<nav class="hint"><a href="/">About</a> · <a href="/stl-to-patent-drawings">Guide</a> · <a href="/questions">Questions</a></nav>{% endif %}
 
     <div>
       <button type="button" id="drop-zone"><strong id="file-name">Choose an STL file</strong><small id="file-info">or drop one anywhere on this page</small></button>
