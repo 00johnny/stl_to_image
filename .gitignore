@@ -12,3 +12,5 @@ uploads/
 readiness/downloads/
 readiness/own_parts/
 readiness/results/
+demo/site/
+node_modules/

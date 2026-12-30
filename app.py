@@ -149,7 +149,7 @@ def _clean_params(raw: dict) -> dict:
 @app.route("/")
 def index():
     return render_template("index.html", nonce=g.nonce, max_mb=SETTINGS.max_upload_mb,
-                           keep_minutes=round(SETTINGS.keep_minutes) if SETTINGS.public else None)
+                           keep_minutes=round(SETTINGS.keep_minutes) if SETTINGS.public else None, demo=None)
 
 
 def _read_request():
@@ -230,6 +230,7 @@ def _keep(key, stl_bytes, made):
     return jsonify({
         "id": key, "notes": made["notes"], "steps": made["steps"], "numbers": made["numbers"],
         "sheets": [f"/api/drawings/{key}/sheets/{i + 1}.png" for i in range(len(made["pictures"]))],
+        "pdf": f"/api/drawings/{key}/sheets.pdf",
         "descriptions": made["descriptions"],
     })
 
